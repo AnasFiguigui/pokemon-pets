@@ -1,19 +1,21 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Decoration, Pet, PlantInstance, Save, SAVE_VERSION, VALID_MULCH_IDS, defaultCalendar, defaultProgress, getMaxHp, getMaxStamina } from './models';
+import { randomUUID } from 'node:crypto';
+import { Decoration, Pet, PlantInstance, Save, SAVE_VERSION, MAX_CANDY_FED, VALID_MULCH_IDS, defaultCalendar, defaultProgress, getMaxHp, getMaxStamina } from './models';
 import { PlantTypes, Pokemons } from './game-data';
 import { Achievements } from './achievements';
 import { log } from './log';
+import { SaveLock, checkLegacyLock } from './save-lock';
 
-/** Known plant-type ids — plants with retired/unknown ids are dropped on load
+/** Known plant-type ids - plants with retired/unknown ids are dropped on load
  *  so extension and webview plant indices always line up 1:1. */
 const KNOWN_PLANT_IDS: ReadonlySet<string> = new Set(PlantTypes.map(p => p.id));
 
-/** Known achievement ids — unknown keys in `unlocked` would inflate the
+/** Known achievement ids - unknown keys in `unlocked` would inflate the
  *  completionist badge count. */
 const KNOWN_ACHIEVEMENT_IDS: ReadonlySet<string> = new Set(Achievements.map(a => a.id));
 
-/** All known form names (lowercased) — unknown keys in `formsOwned` would
+/** All known form names (lowercased) - unknown keys in `formsOwned` would
  *  inflate the collection badge counts. */
 const KNOWN_FORM_NAMES: ReadonlySet<string> = new Set(
     Object.values(Pokemons).flat().flatMap(species => species.forms.map(f => f.name.toLowerCase())),
@@ -24,6 +26,28 @@ export const HARD_CAP_POKEMONS = 12;
 
 /** Upper bound for the money balance (prevents overflow). */
 export const MAX_MONEY = 999_999_999;
+
+/** ENOENT alone means a new game; access and other I/O errors must propagate. */
+function readOptional(file: string): string | null {
+    try {
+        return fs.readFileSync(file, 'utf8');
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') { return null; }
+        throw err;
+    }
+}
+
+class SaveVersionError extends Error {}
+
+function parseSave(json: string): Save {
+    const parsed: unknown = JSON.parse(json);
+    if (!isPlainObject(parsed)) { throw new Error('Save must contain an object'); }
+    if (typeof parsed.version === 'number' && parsed.version > SAVE_VERSION) {
+        throw new SaveVersionError('This save needs a newer version of Pokemon Pets');
+    }
+    if (!Array.isArray(parsed.pets)) { throw new Error('Save must contain a Pokémon list'); }
+    return parsed as unknown as Save;
+}
 
 /** Default inventory data for new or missing saves. */
 function defaultInventory() {
@@ -76,6 +100,14 @@ export class SaveManager {
     /** Debounce timer for batching rapid saves into a single disk write. */
     private saveTimer: ReturnType<typeof setTimeout> | undefined;
     private static readonly SAVE_DELAY_MS = 500;
+    private diskSnapshot: string | null | undefined;
+    private dirty = false;
+    private writeBlocked = false;
+    private sessionBackupMade = false;
+    public readOnly = false;
+    public lastError: string | undefined;
+    public recoverySource: string | undefined;
+    public onSaveError: ((message: string) => void) | undefined;
 
     constructor(storageFolder: string) {
         this.storageFolder = storageFolder;
@@ -88,77 +120,91 @@ export class SaveManager {
         return this.savePath;
     }
 
-    /** Returns whether a save file already exists on disk. */
-    public hasSaveFile(): boolean {
-        return fs.existsSync(this.savePath);
-    }
-
-    /**
-     * Restores a Settings-Sync backup onto disk — only when no local save
-     * exists (a fresh machine); an existing save is never clobbered.
-     * Call loadGame() afterwards to validate the restored data as usual.
-     */
-    public restoreBackup(json: string): boolean {
-        if (this.hasSaveFile()) { return false; }
+    /** Loads a local save, then recovery copies, then legacy/synced data. */
+    public loadGame(syncedBackup?: string): void {
+        this.cancelPendingSave();
+        const previousSave = this.save;
+        this.writeBlocked = true;
+        this.recoverySource = undefined;
         try {
-            const parsed: unknown = JSON.parse(json);
-            if (!isPlainObject(parsed)) { return false; }
-            if (!fs.existsSync(this.storageFolder)) {
-                fs.mkdirSync(this.storageFolder, { recursive: true });
+            fs.mkdirSync(this.storageFolder, { recursive: true });
+            let saveUpdated = this.readSaveFromDisk(syncedBackup);
+            saveUpdated = this.validateSave() || saveUpdated;
+
+            // Keep the untouched original before any migration/repair or recovery.
+            if (!this.readOnly && saveUpdated && this.diskSnapshot !== null && this.diskSnapshot !== undefined) {
+                this.archiveOriginal('before-repair', this.diskSnapshot);
             }
-            this.save = parsed as unknown as Save;
-            return this.writeToDisk();
-        } catch (e) {
-            log('Failed to restore synced save backup:', e);
-            return false;
+            this.writeBlocked = false;
+            this.lastError = undefined;
+            if (!this.readOnly && saveUpdated && !this.saveGame()) {
+                // A busy writer/initializing lock is temporary, not corrupt
+                // data. Keep the validated state dirty and retry without
+                // aborting activation. Actual I/O/conflict errors still stop.
+                if (this.lastError) { throw new Error(this.lastError); }
+            }
+        } catch (err) {
+            this.save = previousSave;
+            this.writeBlocked = true;
+            throw err;
         }
     }
 
-    /** Loads the game from disk, creating defaults when necessary. */
-    public loadGame(): void {
-        // Create storage folder if it does not exist
-        if (!fs.existsSync(this.storageFolder)) {
-            fs.mkdirSync(this.storageFolder, { recursive: true });
-        }
-
-        let saveUpdated = this.readSaveFromDisk();
-
-        // Stamp schema version (silently — no rewrite needed just for this)
-        if (typeof this.save.version !== 'number') {
-            this.save.version = SAVE_VERSION;
-        }
-
-        if (this.validateMoney()) { saveUpdated = true; }
-        if (this.validatePets()) { saveUpdated = true; }
-        if (this.validateDecoration()) { saveUpdated = true; }
-        if (this.validatePlants()) { saveUpdated = true; }
-        if (this.validateInventory()) { saveUpdated = true; }
-        if (this.validateMeta()) { saveUpdated = true; }
-        if (this.validateProgress()) { saveUpdated = true; }
-
-        if (saveUpdated) {
-            this.saveGame();
-        }
+    private validateSave(): boolean {
+        if (typeof this.save.version !== 'number') { this.save.version = SAVE_VERSION; }
+        // Evaluate every validator, even when an earlier one changed a field.
+        return [
+            this.validateMoney(), this.validatePets(), this.validateDecoration(),
+            this.validatePlants(), this.validateInventory(), this.validateMeta(), this.validateProgress(),
+        ].some(Boolean);
     }
 
     /** Reads and parses save.json. Returns true when the save needs rewriting. */
-    private readSaveFromDisk(): boolean {
-        if (fs.existsSync(this.savePath)) {
+    private readSaveFromDisk(syncedBackup?: string): boolean {
+        this.diskSnapshot = readOptional(this.savePath);
+        let loadError: unknown;
+        if (this.diskSnapshot !== null) {
             try {
-                const parsed: unknown = JSON.parse(fs.readFileSync(this.savePath, 'utf8'));
-                if (!isPlainObject(parsed)) {
-                    throw new TypeError('Save file does not contain an object');
-                }
-                this.save = parsed as unknown as Save;
+                this.save = parseSave(this.diskSnapshot);
                 return false;
             } catch (e) {
+                // Never downgrade a newer save, even when an older backup exists.
+                if (e instanceof SaveVersionError) { throw e; }
+                loadError = e;
                 log('Failed to load save file:', e);
-                this.save = new Save();
-                this.loadPetsFile();
-                return true;
             }
         }
-        this.loadPetsFile();
+
+        let foundRecoveryFile = false;
+        for (const candidate of [`${this.savePath}.bak`, `${this.savePath}.session.bak`, `${this.savePath}.tmp`]) {
+            try {
+                const json = readOptional(candidate);
+                if (json === null) { continue; }
+                foundRecoveryFile = true;
+                this.save = parseSave(json);
+                this.recoverySource = candidate;
+                return true;
+            } catch (err) {
+                foundRecoveryFile = true;
+                if (err instanceof SaveVersionError) { throw err; }
+                log(`Cannot recover ${candidate}:`, err);
+            }
+        }
+        // Never replace an unreadable local save with potentially older synced data.
+        if (loadError) { throw loadError; }
+        if (foundRecoveryFile) { throw new Error('Local save backups exist but could not be read; refusing to start a new game'); }
+
+        this.save = new Save();
+        const legacy = readOptional(path.join(this.storageFolder, 'pets.json'));
+        if (legacy !== null) {
+            const pets: unknown = JSON.parse(legacy);
+            if (!Array.isArray(pets)) { throw new Error('Invalid legacy pets.json; original file preserved'); }
+            this.save.pets = pets;
+            this.recoverySource = 'pets.json';
+        } else if (syncedBackup !== undefined) {
+            this.save = parseSave(syncedBackup);
+            this.recoverySource = 'Settings Sync';
+        }
         return true;
     }
 
@@ -188,10 +234,7 @@ export class SaveManager {
             this.save.pets = validPets;
             updated = true;
         }
-        if (this.save.pets.length > this.maxPokemon) {
-            this.save.pets = this.save.pets.slice(0, this.maxPokemon);
-            updated = true;
-        }
+        // The configured limit applies to new additions, never existing pets.
 
         for (const pet of this.save.pets) {
             if (this.validatePet(pet)) { updated = true; }
@@ -211,10 +254,15 @@ export class SaveManager {
 
         // Initialize HP/Stamina for pets that don't have them yet,
         // and clamp to the current max (in case level changed)
+        const candyFed = Math.min(MAX_CANDY_FED, toNonNegativeInt(pet.candyFed));
+        if (pet.candyFed !== undefined && pet.candyFed !== candyFed) {
+            pet.candyFed = candyFed;
+            updated = true;
+        }
         const maxHp = getMaxHp(pet);
         const maxStamina = getMaxStamina(pet);
-        if (typeof pet.hp !== 'number' || pet.hp <= 0) { pet.hp = maxHp; updated = true; }
-        if (typeof pet.stamina !== 'number' || pet.stamina <= 0) { pet.stamina = maxStamina; updated = true; }
+        if (typeof pet.hp !== 'number' || !Number.isFinite(pet.hp) || pet.hp <= 0) { pet.hp = maxHp; updated = true; }
+        if (typeof pet.stamina !== 'number' || !Number.isFinite(pet.stamina) || pet.stamina <= 0) { pet.stamina = maxStamina; updated = true; }
         if (pet.hp > maxHp) { pet.hp = maxHp; updated = true; }
         if (pet.stamina > maxStamina) { pet.stamina = maxStamina; updated = true; }
 
@@ -282,8 +330,10 @@ export class SaveManager {
             updated = true;
         }
         for (const plant of this.save.plants) {
-            if (typeof plant.phase !== 'number' || !Number.isFinite(plant.phase) || plant.phase < 0) {
-                plant.phase = 0;
+            const maxPhase = PlantTypes.find(p => p.id === plant.plantId)!.growthHours.length - 1;
+            const phase = Math.min(maxPhase, toNonNegativeInt(plant.phase));
+            if (plant.phase !== phase) {
+                plant.phase = phase;
                 updated = true;
             }
             if (typeof plant.phaseStartTime !== 'string' || Number.isNaN(new Date(plant.phaseStartTime).getTime())) {
@@ -308,8 +358,9 @@ export class SaveManager {
         }
         // Ensure all values are non-negative numbers
         for (const key of Object.keys(this.save.inventory)) {
-            if (typeof this.save.inventory[key] !== 'number' || this.save.inventory[key] < 0) {
-                this.save.inventory[key] = 0;
+            const count = toNonNegativeInt(this.save.inventory[key]);
+            if (this.save.inventory[key] !== count) {
+                this.save.inventory[key] = count;
                 updated = true;
             }
         }
@@ -325,7 +376,7 @@ export class SaveManager {
             updated = true;
         }
 
-        // Validate streak (merge with defaults and sanitize each field — an
+        // Validate streak (merge with defaults and sanitize each field - an
         // incomplete streak object would otherwise produce NaN on increment)
         if (!isPlainObject(this.save.streak)) {
             this.save.streak = defaultStreak();
@@ -352,8 +403,18 @@ export class SaveManager {
             this.save.telemetry = defaultTelemetry();
             updated = true;
         } else {
-            // Merge with defaults so new fields are always present
-            this.save.telemetry = { ...defaultTelemetry(), ...this.save.telemetry };
+            const raw = this.save.telemetry;
+            const clean = defaultTelemetry();
+            for (const key of ['candyFed', 'wildPokemonCaught', 'decorationsPlaced', 'goldEarned', 'goldSpent', 'sessionsCount'] as const) {
+                clean[key] = toNonNegativeInt(raw[key]);
+            }
+            for (const key of ['pokemonAdded', 'pokemonEvolved'] as const) {
+                clean[key] = isPlainObject(raw[key])
+                    ? Object.fromEntries(Object.entries(raw[key]).map(([name, count]) => [name, toNonNegativeInt(count)])) : {};
+            }
+            clean.lastSessionDate = typeof raw.lastSessionDate === 'string' ? raw.lastSessionDate : '';
+            if (JSON.stringify(clean) !== JSON.stringify(raw)) { updated = true; }
+            this.save.telemetry = clean;
         }
         return updated;
     }
@@ -367,7 +428,7 @@ export class SaveManager {
         let updated = false;
 
         if (!isPlainObject(this.save.progress)) {
-            // Older save — initialize silently and seed lifetime counters
+            // Older save - initialize silently and seed lifetime counters
             // from the telemetry the player may already have accumulated.
             const t = isPlainObject(this.save.telemetry) ? this.save.telemetry : undefined;
             this.save.progress = defaultProgress();
@@ -410,7 +471,7 @@ export class SaveManager {
         }
 
         if (!isPlainObject(this.save.calendar)) {
-            // Older save — initialize silently
+            // Older save - initialize silently
             this.save.calendar = defaultCalendar();
         } else {
             if (typeof this.save.calendar.month !== 'string') {
@@ -433,20 +494,72 @@ export class SaveManager {
         return updated;
     }
 
-    /**
-     * Writes the current save state to disk atomically (temp file + rename)
-     * so a crash mid-write can never truncate the save.
-     * Returns false when the write failed.
-     */
-    private writeToDisk(): boolean {
+    private atomicWrite(file: string, json: string): void {
+        const tmpPath = `${file}.${randomUUID()}.tmp`;
         try {
-            const tmpPath = `${this.savePath}.tmp`;
-            fs.writeFileSync(tmpPath, JSON.stringify(this.save, null, 4));
-            fs.renameSync(tmpPath, this.savePath);
+            fs.writeFileSync(tmpPath, json, { encoding: 'utf8', flag: 'wx', flush: true });
+            fs.renameSync(tmpPath, file);
+        } finally {
+            // Only our own temporary file is eligible for cleanup.
+            try { fs.unlinkSync(tmpPath); } catch { /* already renamed, or write failed */ }
+        }
+    }
+
+    private archiveOriginal(reason: string, json: string): void {
+        const file = path.join(this.storageFolder, `save.${reason}.${Date.now()}.${randomUUID()}.json`);
+        this.atomicWrite(file, json);
+    }
+
+    private reportSaveError(err: unknown): void {
+        const message = err instanceof Error ? err.message : String(err);
+        log('Failed to write save file:', err);
+        if (message !== this.lastError) { this.onSaveError?.(message); }
+        this.lastError = message;
+    }
+
+    /** Serializes writers and refuses stale or externally modified saves. */
+    private writeToDisk(): boolean {
+        if (this.readOnly || this.writeBlocked) { return false; }
+        const lockPath = `${this.savePath}.lock`;
+        const guard = new SaveLock(`${this.savePath}.guard`);
+        try {
+            fs.mkdirSync(this.storageFolder, { recursive: true });
+            if (!guard.tryAcquire()) {
+                this.scheduleSave();
+                return false;
+            }
+            // Compatibility with the previous release's file lock. The guard
+            // serializes reclaimers; never remove an alive/unknown owner's lock.
+            checkLegacyLock(lockPath);
+            const current = readOptional(this.savePath);
+            if (current !== (this.diskSnapshot ?? null)) {
+                this.writeBlocked = true;
+                throw new Error('Save changed outside this window. Export your current progress if needed, then use Reload save file. The disk save was not overwritten.');
+            }
+            const json = JSON.stringify(this.save, null, 4);
+            if (current !== null && current !== json) {
+                // A corrupt original has already been archived by loadGame;
+                // never rotate that corruption over a good recovery copy.
+                let valid = false;
+                try { parseSave(current); valid = true; } catch { /* preserve recovery copies */ }
+                if (valid) {
+                    if (!this.sessionBackupMade) {
+                        this.atomicWrite(`${this.savePath}.session.bak`, current);
+                        this.sessionBackupMade = true;
+                    }
+                    this.atomicWrite(`${this.savePath}.bak`, current);
+                }
+            }
+            if (current !== json) { this.atomicWrite(this.savePath, json); }
+            this.diskSnapshot = json;
+            this.dirty = false;
+            this.lastError = undefined;
             return true;
         } catch (e) {
-            log('Failed to write save file:', e);
+            this.reportSaveError(e);
             return false;
+        } finally {
+            try { guard.release(); } catch (err) { log('Could not release save guard:', err); }
         }
     }
 
@@ -457,11 +570,14 @@ export class SaveManager {
     public saveGame(): boolean {
         clearTimeout(this.saveTimer);
         this.saveTimer = undefined;
+        this.dirty = true;
         return this.writeToDisk();
     }
 
     /** Schedules a debounced save. Multiple rapid calls coalesce into a single disk write. */
     public scheduleSave(): void {
+        if (this.readOnly) { return; }
+        this.dirty = true;
         if (this.saveTimer !== undefined) { return; }
         this.saveTimer = setTimeout(() => {
             this.saveTimer = undefined;
@@ -470,32 +586,50 @@ export class SaveManager {
     }
 
     /** Flushes any pending debounced save to disk immediately. */
-    public flushSave(): void {
-        if (this.saveTimer !== undefined) {
-            this.saveGame();
-        }
+    public flushSave(): boolean {
+        return this.dirty ? this.saveGame() : !this.writeBlocked;
     }
 
-    /** Migrates the old pets.json file into the current save. */
-    private loadPetsFile(): void {
-        const petsPath = path.join(this.storageFolder, 'pets.json');
+    /** Only successfully persisted, still-current data may replace the synced copy. */
+    public getBackupJson(): string | undefined {
+        if (this.readOnly || this.writeBlocked || this.dirty || !this.diskSnapshot) { return undefined; }
+        try {
+            if (readOptional(this.savePath) !== this.diskSnapshot) { return undefined; }
+            return JSON.stringify(JSON.parse(this.diskSnapshot));
+        } catch (err) { log('Could not read save for Settings Sync:', err); return undefined; }
+    }
 
-        if (fs.existsSync(petsPath)) {
-            try {
-                this.save.pets = JSON.parse(fs.readFileSync(petsPath, 'utf8'));
+    /** Keep a permanent pre-import copy, and roll back memory on write failure. */
+    public replaceSave(replacement: Save): boolean {
+        if (this.readOnly) { return false; }
+        if (!this.flushSave()) { return false; }
+        try {
+            if (this.diskSnapshot) { this.archiveOriginal('before-import', this.diskSnapshot); }
+        } catch (err) { this.reportSaveError(err); return false; }
+        const previous = this.save;
+        this.save = replacement;
+        try {
+            this.validateSave();
+            if (this.saveGame()) { return true; }
+        } catch (err) { this.reportSaveError(err); }
+        this.save = previous;
+        this.cancelPendingSave();
+        return false;
+    }
 
-                if (Array.isArray(this.save.pets)) {
-                    fs.unlinkSync(petsPath);
-                } else {
-                    throw new TypeError('Failed to read old pets file');
-                }
-            } catch (e) {
-                log('Failed to load old pets file:', e);
-                this.save.pets = [];
-            }
-        } else {
-            this.save.pets = [];
-        }
+    /**
+     * Discards any pending debounced save WITHOUT writing. Use before
+     * re-reading the file from disk (e.g. "Reload save file"), where a flush
+     * would clobber external edits with stale in-memory state.
+     */
+    public cancelPendingSave(): void {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = undefined;
+        this.dirty = false;
+    }
+
+    public hasDiskChanged(): boolean {
+        return readOptional(this.savePath) !== this.diskSnapshot;
     }
 
     /** Adds a pet if under the limit. Returns true on success. */

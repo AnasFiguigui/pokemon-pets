@@ -20,7 +20,7 @@ class Decoration extends GameObject {
     #moving = false;
     #movingOffset = new Vec2();
     #dirty = false;     // Position changed during drag, needs saving
-    #pendingPurchase = null; // { category, name } — set when bought from store, cleared on first placement
+    #pendingPurchase = null; // { category, name } - set when bought from store, cleared on first placement
 
     get moving() { return this.#moving; }
     get isPendingPurchase() { return this.#pendingPurchase !== null; }
@@ -156,7 +156,7 @@ class Decoration extends GameObject {
         if (this.#pendingPurchase) {
             const purchasedItem = this.#pendingPurchase;
             // The extension deducts the price when it accepts add_decor and
-            // echoes the authoritative balance — update the display optimistically
+            // echoes the authoritative balance - update the display optimistically
             if (this.price > 0) {
                 Game.setMoney(Game.money - this.price);
                 Game.showMessage(`-${Util.formatNumber(this.price)}$`);

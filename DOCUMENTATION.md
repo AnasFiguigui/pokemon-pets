@@ -1,4 +1,4 @@
-# Pokémon Pets — VS Code Extension Technical Documentation
+# Pokémon Pets - VS Code Extension Technical Documentation
 
 A virtual pet extension for VS Code that renders interactive pixel-art Pokémon in a sidebar webview panel. Pokémon wander, sleep, play fetch, evolve, and interact with a full shop/decoration/plant system.
 
@@ -213,11 +213,11 @@ Frame size: 32×32 or 48×48 pixels (per species form)
 ```
 
 **Other sprite sheets:**
-- `consumables.png` — 12 consumable icons in a row (32×32 each)
-- `decoration.png` — All decoration sprites (various sizes)
-- `emotes.png` — Mood/emote icons (16×16 each)
-- `ball.png` — Ball sprite (10×20, pixel-based bounce animation)
-- `plants.png` — Plant sprites with phase offsets
+- `consumables.png` - 12 consumable icons in a row (32×32 each)
+- `decoration.png` - All decoration sprites (various sizes)
+- `emotes.png` - Mood/emote icons (16×16 each)
+- `ball.png` - Ball sprite (10×20, pixel-based bounce animation)
+- `plants.png` - Plant sprites with phase offsets
 
 ---
 
@@ -229,11 +229,11 @@ The `Animation` class manages sprite-sheet frame cycling:
 new Animation(frames, speed, options)
 ```
 
-- **`frames`** — Array of `[column, row]` pairs indexing the sprite sheet
-- **`speed`** — Game frames per animation frame (lower = faster)
-- **`options.loop`** — Whether to repeat (default: `true`)
-- **`options.flip`** — Mirror sprite horizontally
-- **`options.pixelOffset`** — Use raw pixel coords instead of `frame × size`
+- **`frames`** - Array of `[column, row]` pairs indexing the sprite sheet
+- **`speed`** - Game frames per animation frame (lower = faster)
+- **`options.loop`** - Whether to repeat (default: `true`)
+- **`options.flip`** - Mirror sprite horizontally
+- **`options.pixelOffset`** - Use raw pixel coords instead of `frame × size`
 
 **How it works:**
 1. Each game update calls `animation.update()`
@@ -243,7 +243,7 @@ new Animation(frames, speed, options)
 5. Returns `[x, y]` frame coordinates → multiplied by object size → used as `spriteOffset` in `drawImage`
 
 **Animation assignment:**
-- `object.animate(name, force?)` — looks up animation by name, resets and starts it
+- `object.animate(name, force?)` - looks up animation by name, resets and starts it
 - Sleep animations are stored as arrays (randomly picks one variant)
 
 ---
@@ -589,7 +589,11 @@ Phase 0       Phase 1       Phase 2       Phase 3       Phase 4
 ## Save System
 
 ### File Location
+
 `<VS Code globalStorageUri>/save.json`
+
+For backup locations, multi-window conflicts, and recovery instructions, see
+[Save safety](docs/SAVE-SAFETY.md).
 
 ### Save Format
 Pretty-printed JSON (4-space indent) containing:
@@ -624,28 +628,35 @@ Pretty-printed JSON (4-space indent) containing:
 scheduleSave() called  →  500ms timer starts
 scheduleSave() again   →  timer already pending, ignored (coalesced)
                           ...
-                  500ms →  fs.writeFile() async write
+                  500ms →  locked, flushed temporary write + atomic rename
 ```
 
 - `scheduleSave()`: Debounced 500ms coalesced writes (most operations)
 - `saveGame()`: Immediate synchronous write (shutdown, import)
-- `flushSave()`: Forces pending debounced save to run immediately
+- `flushSave()`: Writes pending changes immediately, including retrying a failed write
+- `cancelPendingSave()`: Discards queued writes before reloading external edits
+- A rolling backup and session checkpoint protect previous saves; repairs and imports retain separate recovery copies
+- Invalid or unreadable saves without a usable backup stop loading instead of creating a new game
+- The focused window takes over saving after the previous owner flushes; other windows follow the saved scene without running duplicate game timers
+- Abandoned process locks are reclaimed automatically; unreadable recovery copies are skipped in favor of healthy backups
+- Manual or older-version edits still block stale writes; use Reload save file after resolving those conflicts
 
 ### Sanitization (on load)
 Every field is validated with type checks, range clamping, and defaults:
 - `money`: Must be number, default 0
-- `pets`: Must be array, max 6 entries
+- `pets`: Must be an array; existing pets are retained even above the configured limit
 - Each pet: HP/stamina initialized to max if missing, friendship initialized randomly 50–99 if missing, clamped to [0, 255]
-- `inventory`: Must be object with non-negative number values
-- `streak`, `telemetry`: Merged with defaults for forward-compatibility
+- `inventory`: Must be an object with finite, non-negative integer values
+- `streak`, `telemetry`: Validated and merged with defaults
 
 ### Import Sanitization
 Import from clipboard applies even stricter validation:
 - Creates fresh `Save` object
 - Copies only known fields with explicit type and range checks
 - Pet names capped to 20 characters
-- `candyFed` clamped to 0–100
+- `candyFed` clamped to 0–1000 (displayed level caps at 100)
 - Plant IDs validated against known `PlantTypes`
+- Failed imports retain the previous game and do not report success
 
 ---
 
@@ -676,10 +687,10 @@ Formula: `min(500, 50 + (streakDays - 1) × 25)`
 
 | Message Type | Key Payload Fields | Purpose |
 |---|---|---|
-| `init` | — | Webview loaded, trigger game init |
+| `init` | - | Webview loaded, trigger game init |
 | `money_delta` | `value` | Apply a relative gold change (clamped; authoritative total echoed back) |
-| `spawn_wild_pokemon` | — | Request wild Pokémon species |
-| `wild_pokemon_caught` | — | Wild Pokémon caught, compute reward |
+| `spawn_wild_pokemon` | - | Request wild Pokémon species |
+| `wild_pokemon_caught` | - | Wild Pokémon caught, compute reward |
 | `ball_caught` | `index` | Pet at index caught ball (+0.5 friendship) |
 | `pets_played` | `indexA, indexB` | Two pets played together (+1 friendship each, rate-limited) |
 | `use_consumable` | `consumableId, index` | Use consumable on pet |
@@ -691,16 +702,16 @@ Formula: `min(500, 50 + (streakDays - 1) × 25)`
 | `move_plant` | `index, x, y` | Update plant position |
 | `remove_plant` | `index` | Remove plant |
 | `harvest_plant` | `index` | Harvest ripe plant |
-| `request_pokedex` | — | Request Pokédex data |
-| `request_badges` | — | Request achievements + calendar data |
+| `request_pokedex` | - | Request Pokédex data |
+| `request_badges` | - | Request achievements + calendar data |
 | `claim_calendar_day` | `day` | Claim today's daily calendar reward |
 
 ### Backend → Frontend
 
 | Message Type | Key Payload Fields | Purpose |
 |---|---|---|
-| `init` | — | Signal to unhide body |
-| `reset` | — | Clear all game objects |
+| `init` | - | Signal to unhide body |
+| `reset` | - | Clear all game objects |
 | `catalog` | `consumables[], plants[]` | Authoritative item prices/names (merged into webview catalogs) |
 | `background` | `value` | Set background theme |
 | `scale` | `value` | Set zoom level |
@@ -721,15 +732,15 @@ Formula: `min(500, 50 + (streakDays - 1) × 25)`
 | `pokedex` | `value[]` | Pokédex entries with stats |
 | `badges_data` | `value{achievements[], calendar}` | Achievements/badges + daily calendar state |
 | `pet_stats` | `value[]` | Updated HP/STA for all pets |
-| `consumable_failed` | — | Item had no effect |
+| `consumable_failed` | - | Item had no effect |
 | `harvest_result` | `name, count` | Harvest notification |
-| `retry_wild_spawn` | — | No eligible species, retry |
+| `retry_wild_spawn` | - | No eligible species, retry |
 
 ---
 
 ## Backend Modules Reference
 
-### `extension.ts` — Main Entry Point (~940 lines)
+### `extension.ts` - Main Entry Point (~940 lines)
 
 | Function | Purpose |
 |----------|---------|
@@ -749,7 +760,7 @@ Formula: `min(500, 50 + (streakDays - 1) × 25)`
 | `sendDayNightTint()` | Send current time-of-day to webview |
 | `loadPet(pet)` / `loadDecor(decor)` / `loadPlant(plant, idx)` | Send spawn messages |
 
-### `save-manager.ts` — Persistence (~320 lines)
+### `save-manager.ts` - Persistence (~320 lines)
 
 | Method | Purpose |
 |--------|---------|
@@ -764,7 +775,7 @@ Formula: `min(500, 50 + (streakDays - 1) × 25)`
 | `addDecor()` / `moveDecor()` / `removeDecor()` | Decoration CRUD |
 | `addPlant()` / `movePlant()` / `removePlant()` / `updatePlantPhase()` | Plant CRUD |
 
-### `evolution.ts` — Evolution Logic (~160 lines)
+### `evolution.ts` - Evolution Logic (~160 lines)
 
 | Method | Purpose |
 |--------|---------|
@@ -774,7 +785,7 @@ Formula: `min(500, 50 + (streakDays - 1) × 25)`
 | `feedCandy(petIndex)` | Feed candy → maybe evolve (checks item + friendship gates) |
 | `useItem(petIndex, itemId)` | Use stone → scan matching forms → maybe evolve |
 
-### `day-night.ts` — Time Calculations (~43 lines)
+### `day-night.ts` - Time Calculations (~43 lines)
 
 | Method | Purpose |
 |--------|---------|
@@ -782,14 +793,14 @@ Formula: `min(500, 50 + (streakDays - 1) × 25)`
 | `getOverlayOpacity(tod)` | Returns 0.65 for night, 0 for day |
 | `pickWildPokemon(date?)` | Filter wild species by time, return random eligible |
 
-### `streak.ts` — Daily Rewards (~95 lines)
+### `streak.ts` - Daily Rewards (~95 lines)
 
 | Method | Purpose |
 |--------|---------|
 | `claimDaily(today?)` | Claim reward if not already claimed today |
 | `computeReward(streakDays)` | Calculate gold: `min(500, 50 + (days-1) × 25)` |
 
-### `telemetry.ts` — Stats Tracking (~100 lines)
+### `telemetry.ts` - Stats Tracking (~100 lines)
 
 All tracking is local-only (stored in save file). Methods track: Pokémon added/evolved, candy fed, wild caught, decorations placed, gold earned/spent, sessions.
 
@@ -797,7 +808,7 @@ All tracking is local-only (stored in save file). Methods track: Pokémon added/
 
 ## Frontend Modules Reference
 
-### `base.js` — Core Utilities (~410 lines)
+### `base.js` - Core Utilities (~410 lines)
 
 | Class | Purpose |
 |-------|---------|
@@ -810,7 +821,7 @@ All tracking is local-only (stored in save file). Methods track: Pokémon added/
 | `Menus` | Modal menu toggle system (one menu at a time) |
 | `DecorMode` | Build mode: move/sell toggle, overlay control |
 
-### `runtime.js` — Game Engine (~654 lines)
+### `runtime.js` - Game Engine (~654 lines)
 
 | Class | Purpose |
 |-------|---------|
@@ -819,7 +830,7 @@ All tracking is local-only (stored in save file). Methods track: Pokémon added/
 | `Ball` | Throwable ball with bounce animation |
 | `Game` | Singleton manager: canvas, game loop, object lists, money, inventory |
 
-### `pets.js` — Pet System (~605 lines)
+### `pets.js` - Pet System (~605 lines)
 
 | Class | Purpose |
 |-------|---------|
@@ -831,7 +842,7 @@ All tracking is local-only (stored in save file). Methods track: Pokémon added/
 | `PokemonCharacter` | Character + species info + mood drawing |
 | `Pokemon` | Concrete pet class with form and generation |
 
-### `wild-pokemons.js` — Wild System
+### `wild-pokemons.js` - Wild System
 
 | Class | Purpose |
 |-------|---------|
@@ -839,7 +850,7 @@ All tracking is local-only (stored in save file). Methods track: Pokémon added/
 | `WildPokemonCharacter` | Self-registers in `Game.wildPokemons` |
 | `WildPokemon` | Short special animation on catch (0.4s) |
 
-### `main.js` — Frontend Logic (~1000 lines)
+### `main.js` - Frontend Logic (~1000 lines)
 
 | System | Purpose |
 |--------|---------|
@@ -851,7 +862,7 @@ All tracking is local-only (stored in save file). Methods track: Pokémon added/
 | Input handling | Mouse events routed by current action mode |
 | Top bar | Gold display, quick-access buttons |
 
-### `decoration/object.js` — Decoration Rendering
+### `decoration/object.js` - Decoration Rendering
 
 | Feature | Purpose |
 |---------|---------|
@@ -860,7 +871,7 @@ All tracking is local-only (stored in save file). Methods track: Pokémon added/
 | Sell system | 80% refund on sell |
 | Lamp handling | Night sprite swapping, mask dirty flag |
 
-### `decoration/plant.js` — Plant Rendering
+### `decoration/plant.js` - Plant Rendering
 
 | Feature | Purpose |
 |---------|---------|

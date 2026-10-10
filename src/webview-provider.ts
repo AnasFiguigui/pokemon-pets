@@ -47,7 +47,7 @@ export class WebViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         _token: vscode.CancellationToken,
     ): Promise<void> {
         // The view can be re-created (collapse/expand, moving between
-        // containers) — drop listeners bound to the previous instance first.
+        // containers) - drop listeners bound to the previous instance first.
         this.disposeViewListeners();
         this.view = webviewView;
 

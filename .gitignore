@@ -7,6 +7,7 @@ dist/
 
 # Build artifacts
 *.vsix
+docs/save-recovery/
 
 # Coverage reports
 coverage/

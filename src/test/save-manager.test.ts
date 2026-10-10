@@ -5,6 +5,10 @@ import { SaveManager, DEFAULT_MAX_POKEMONS } from '../save-manager';
 import type { Pet, Decoration } from '../models';
 
 vi.mock('node:fs');
+vi.mock('../save-lock', () => ({
+    SaveLock: class { tryAcquire() { return true; } release() {} },
+    checkLegacyLock() {},
+}));
 
 const STORAGE = path.join('mock', 'storage');
 
@@ -32,6 +36,8 @@ describe('SaveManager', () => {
 
     beforeEach(() => {
         vi.resetAllMocks();
+        vi.mocked(fs.readFileSync).mockImplementation(() => { throw Object.assign(new Error('Missing'), { code: 'ENOENT' }); });
+        vi.mocked(fs.openSync).mockReturnValue(100);
         manager = new SaveManager(STORAGE);
     });
 
@@ -86,16 +92,14 @@ describe('SaveManager', () => {
             expect(fs.writeFileSync).not.toHaveBeenCalled();
         });
 
-        it('resets on corrupt save file and writes new save', () => {
+        it('preserves a corrupt save and refuses to write a new game', () => {
             vi.mocked(fs.existsSync).mockReturnValue(true);
             vi.mocked(fs.readFileSync).mockReturnValue('NOT JSON');
             vi.mocked(fs.writeFileSync).mockImplementation(() => {});
 
-            manager.loadGame();
-
-            expect(manager.save.money).toBe(0);
-            expect(manager.save.pets).toEqual([]);
-            expect(fs.writeFileSync).toHaveBeenCalled();
+            expect(() => manager.loadGame()).toThrow();
+            expect(manager.saveGame()).toBe(false);
+            expect(fs.writeFileSync).not.toHaveBeenCalled();
         });
 
         it('resets money if not a number', () => {
@@ -110,7 +114,7 @@ describe('SaveManager', () => {
             expect(fs.writeFileSync).toHaveBeenCalled();
         });
 
-        it('trims pets when over the maximum', () => {
+        it('preserves existing pets above the configured maximum', () => {
             const pets = Array.from({ length: 10 }, (_, i) => ({
                 name: `Pet${i}`,
                 specie: 'S',
@@ -123,19 +127,18 @@ describe('SaveManager', () => {
 
             manager.loadGame();
 
-            expect(manager.save.pets).toHaveLength(DEFAULT_MAX_POKEMONS);
+            expect(manager.save.pets).toHaveLength(10);
             expect(fs.writeFileSync).toHaveBeenCalled();
         });
 
-        it('resets pets if not an array', () => {
+        it('rejects an invalid Pokémon list without replacing the save', () => {
             const saveData = { money: 0, pets: 'bad', decoration: [] };
             vi.mocked(fs.existsSync).mockReturnValue(true);
             vi.mocked(fs.readFileSync).mockReturnValue(JSON.stringify(saveData));
             vi.mocked(fs.writeFileSync).mockImplementation(() => {});
 
-            manager.loadGame();
-
-            expect(manager.save.pets).toEqual([]);
+            expect(() => manager.loadGame()).toThrow();
+            expect(fs.writeFileSync).not.toHaveBeenCalled();
         });
 
         it('resets decoration if not an array', () => {
@@ -238,7 +241,7 @@ describe('SaveManager', () => {
             expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
 
             vi.runAllTimers();
-            // Still only 1 call — the scheduled save was cleared
+            // Still only 1 call - the scheduled save was cleared
             expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
         });
     });
@@ -575,15 +578,14 @@ describe('SaveManager', () => {
 
     describe('corrupt-but-parseable saves', () => {
         it.each([['null', 'null'], ['number', '5'], ['string', '"x"'], ['boolean', 'true'], ['array', '[1,2]']])(
-            'resets when the save file contains valid JSON that is not an object (%s)',
+            'refuses to overwrite valid JSON that is not a save (%s)',
             (_label, content) => {
                 vi.mocked(fs.existsSync).mockReturnValue(true);
                 vi.mocked(fs.readFileSync).mockReturnValue(content);
                 vi.mocked(fs.writeFileSync).mockImplementation(() => {});
 
-                expect(() => manager.loadGame()).not.toThrow();
-                expect(manager.save.money).toBe(0);
-                expect(manager.save.pets).toEqual([]);
+                expect(() => manager.loadGame()).toThrow();
+                expect(fs.writeFileSync).not.toHaveBeenCalled();
             },
         );
     });

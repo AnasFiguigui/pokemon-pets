@@ -3,7 +3,7 @@ import type { SaveManager } from './save-manager';
 
 /**
  * Opt-in telemetry tracker.
- * All data stays local in the save file — nothing is sent externally.
+ * All data stays local in the save file - nothing is sent externally.
  * Provides insight into which Pokémon / features are most used.
  */
 export class TelemetryService {
@@ -93,7 +93,7 @@ export class TelemetryService {
             .join(', ') || 'None yet';
 
         return [
-            `📊 Pokemon Pets — Local Stats`,
+            `📊 Pokemon Pets - Local Stats`,
             ``,
             `Sessions: ${t.sessionsCount}`,
             `Pokémon added: ${Object.values(t.pokemonAdded).reduce((a, b) => a + b, 0)}`,

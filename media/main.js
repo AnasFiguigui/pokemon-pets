@@ -252,7 +252,7 @@ function applyHpBarColor(fill, hpPercent) {
 }
 
 /**
- * Updates the open pokédex's HP/stamina bars in place from pokedexData —
+ * Updates the open pokédex's HP/stamina bars in place from pokedexData -
  * avoids a full rebuild (and the sprite reload flicker) on every stat tick.
  */
 function updatePokedexStats() {
@@ -432,7 +432,7 @@ function renderPokedex(preserveScroll) {
             };
             actions.appendChild(candyBtn);
 
-            // Feed Food button — find first food/potion that restores stamina in inventory
+            // Feed Food button - find first food/potion that restores stamina in inventory
             const bestFood = ConsumableCatalog.find(c =>
                 (c.category === 'food' || c.category === 'potion')
                 && Game.inventory?.[c.id] > 0
@@ -473,11 +473,15 @@ function toggleActionDecor() {
 //Badges & daily reward calendar
 let badgesData = null;      //Last payload from the extension
 let badgesRequested = false; //True while waiting for data to open the menu
+let badgesRequestedAt = 0;   //Auto-open only honored shortly after the click
 let badgeTab = 'badges';    //'badges' | 'calendar'
 let selectedBadgeId = null;
 
+const BADGES_REQUEST_WINDOW_MS = 3000;
+
 function openBadges() {
     badgesRequested = true;
+    badgesRequestedAt = Date.now();
     vscode.postMessage({ type: 'request_badges' });
 }
 
@@ -507,10 +511,11 @@ function handleBadgesData(value) {
         renderBadgesMenu();
     } else if (badgesRequested) {
         badgesRequested = false;
-        // Open when coming from the Actions menu (the normal path) or when
-        // no menu is open; skip only if the user navigated somewhere else
-        // while the request was in flight.
-        if (!Menus.current || Menus.current === 'actions') {
+        // Open when the reply arrives promptly after the click and the user
+        // hasn't navigated elsewhere - a stale flag must never let a later
+        // unsolicited refresh (e.g. a badge unlock) hijack the screen.
+        const promptReply = Date.now() - badgesRequestedAt < BADGES_REQUEST_WINDOW_MS;
+        if (promptReply && (!Menus.current || Menus.current === 'actions')) {
             renderBadgesMenu();
             Menus.toggle('badgesMenu', true);
         }
@@ -521,6 +526,9 @@ function renderBadgesMenu() {
     if (!badgesData) { return; }
     const content = document.getElementById('badgesContent');
     const dock = document.getElementById('badgeDetailDock');
+    // Preserve the scroll position across re-renders (selecting a badge or a
+    // background data refresh must not jump the list back to the top)
+    const prevScroll = content.scrollTop;
     content.innerHTML = '';
     dock.innerHTML = '';
     dock.hidden = true;
@@ -530,6 +538,7 @@ function renderBadgesMenu() {
         renderBadgeTab(content);
         renderBadgeDetailDock(dock);
     }
+    content.scrollTop = prevScroll;
 }
 
 function applyBadgeSprite(el, achievement) {
@@ -669,7 +678,9 @@ function renderCalendarTab(content) {
 
         const rewardLabel = document.createElement('span');
         rewardLabel.classList.add('calendarReward');
-        rewardLabel.innerText = `${reward.gold ?? 0}g${reward.hasItems ? '+🎁' : ''}`;
+        //Keep it short - the cells are ~27px wide ("+" marks item days;
+        //the tooltip carries the full reward text)
+        rewardLabel.innerText = `${reward.gold ?? 0}g${reward.hasItems ? '+' : ''}`;
         cell.appendChild(rewardLabel);
 
         if (calendar.claimedDays.includes(day)) {
@@ -988,7 +999,7 @@ function openStoreCategoryMenu(category) {
         backButton.onclick = openStoreMenu;
     }
 
-    //Create category items (built into a fragment — some categories have 50+ items)
+    //Create category items (built into a fragment - some categories have 50+ items)
     const fragment = document.createDocumentFragment();
     for (const name of Object.keys(DecorationPreset[category])) {
         //Get decoration preset
@@ -1147,7 +1158,7 @@ const evolutionFrozenPets = new Map();
 function cancelAllEvolutions() {
     for (const timer of evolutionTimers.values()) { clearTimeout(timer); }
     evolutionTimers.clear();
-    // Restore pets caught mid-blink — otherwise they stay frozen (no-op
+    // Restore pets caught mid-blink - otherwise they stay frozen (no-op
     // update) and possibly invisible (setActive(false) from a blink step)
     for (const pet of evolutionFrozenPets.values()) {
         delete pet.update;
@@ -1278,6 +1289,14 @@ function playNextEvolution(idx, queue) {
 //Messages from VSCode
 function handleGameMessage(message) {
     switch (message.type.toLowerCase()) {
+        case 'session_state':
+            document.getElementById('sessionNotice').hidden = !message.readOnly;
+            if (message.readOnly) {
+                Menus.close();
+                DecorMode.toggle(false);
+                stopPetPlay();
+            }
+            break;
         case 'init':
             document.body.removeAttribute('hide');
             document.body.style.display = '';
@@ -1286,7 +1305,7 @@ function handleGameMessage(message) {
             cancelAllEvolutions();
             stopPetPlay();
             clearBuildShortcuts();
-            //Remove via remove() paths so AI timers are disposed — but pets
+            //Remove via remove() paths so AI timers are disposed - but pets
             //and decorations are already gone host-side, so strip the lists
             //first and only detach the objects locally
             for (const pet of [...Game.pets]) {
@@ -1336,7 +1355,7 @@ function handleGameMessage(message) {
             // Update cached pokedex data with fresh stats
             if (Array.isArray(message.value) && pokedexData.length > 0) {
                 // A length mismatch means a pet was added/removed since the
-                // last pokédex fetch — zipping by index would attribute stats
+                // last pokédex fetch - zipping by index would attribute stats
                 // to the wrong Pokémon, so fetch a fresh snapshot instead
                 if (message.value.length !== pokedexData.length) {
                     if (Menus.current === 'pokedex') { vscode.postMessage({ type: 'request_pokedex' }); }
@@ -1409,7 +1428,7 @@ function handleSettingsMessage(message) {
             }
             break;
         case 'wild_pokemons':
-            //Iterate a copy — remove() splices Game.wildPokemons, and
+            //Iterate a copy - remove() splices Game.wildPokemons, and
             //iterating the live array would skip every second Pokémon
             for (const wildPokemon of [...Game.wildPokemons]) { wildPokemon.remove(); }
             if (message.value) {
@@ -1545,7 +1564,7 @@ const gameMessageHandlers = [handleGameMessage, handleSettingsMessage, handleSpa
 window.addEventListener('message', event => { // NOSONAR - VS Code webview; extension host origin differs from webview origin
     const message = event.data;
     if (typeof message?.type !== 'string') { return; }
-    //Isolate handlers from each other — one handler throwing must not stop
+    //Isolate handlers from each other - one handler throwing must not stop
     //the rest of this message (or leave init half-applied)
     for (const handler of gameMessageHandlers) {
         try {
@@ -1637,7 +1656,7 @@ function updateLampMasks() {
 }
 
 //Pet-to-pet play sessions: occasionally two pets walk toward each other,
-//meet in the middle, and celebrate — the extension grants both a little
+//meet in the middle, and celebrate - the extension grants both a little
 //friendship via the 'pets_played' message.
 const PET_PLAY_CHECK_MS = 45 * 1000;   //How often we roll for a playdate
 const PET_PLAY_CHANCE = 0.35;          //Chance per roll
@@ -1684,7 +1703,7 @@ function steerPetPlay() {
     const by = petB.pos.y + petB.size.y / 2;
 
     if (Math.hypot(ax - bx, ay - by) <= PET_PLAY_MEET_DIST) {
-        //They met — celebrate and tell the extension (friendship for both).
+        //They met - celebrate and tell the extension (friendship for both).
         //Both pets show the SAME random emote, like they're reacting to
         //each other.
         const sharedMood = PetMoods.RANDOM;
@@ -1770,7 +1789,7 @@ function handleDecorMouseUp(pos) {
 }
 
 function handleBallMouseUp(pos) {
-    //No pets to fetch — the ball would just sit on the field forever
+    //No pets to fetch - the ball would just sit on the field forever
     if (Game.pets.length === 0) {
         Game.showMessage('No Pokémon to play fetch!');
         Game.setAction(Action.NONE);
@@ -1794,7 +1813,7 @@ function handleDefaultMouseUp(pos) {
     let consumed = false;
     for (let i = Game.objects.length - 1; i >= 0; i--) {
         const obj = Game.objects[i];
-        //Outside Build Mode, plain decorations never react to clicks — skip
+        //Outside Build Mode, plain decorations never react to clicks - skip
         //them before the expensive pixel-perfect test (a getImageData GPU
         //readback per object; dozens of ground tiles would make clicks crawl)
         if (obj.isDecoration && !obj.isPlant && !obj.quickAction) { continue; }
@@ -1839,7 +1858,7 @@ document.onmouseleave = event => {
     Cursor.setIcon(Action.NONE);
 };
 
-//Static UI events — wired here instead of inline on* attributes so the
+//Static UI events - wired here instead of inline on* attributes so the
 //Content-Security-Policy can disallow inline script entirely
 function wireStaticUiEvents() {
     const on = (id, fn) => {

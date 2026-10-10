@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as path from 'node:path';
 import { Pokemons, Consumables, PlantTypes, type Consumable, type PlantType } from './game-data';
 import { Decoration, Pet, PetItem, PlantInstance, Save, SAVE_VERSION, VALID_MULCH_IDS, normalizePet, getMaxHp, getMaxStamina } from './models';
 import { encodeGiftCode, decodeGiftCode, sanitizeImportedPet } from './gift-code';
@@ -17,6 +18,7 @@ import {
     monthKey, updateHighWaterMarks,
 } from './achievements';
 import { log, setLogSink } from './log';
+import { WindowSession } from './window-session';
 
 let config = vscode.workspace.getConfiguration('pokemon-pets');
 let webview: WebViewProvider;
@@ -31,6 +33,27 @@ let streakToastTimer: ReturnType<typeof setTimeout> | undefined;
 let dailyReminderTimer: ReturnType<typeof setTimeout> | undefined;
 let dayNightEnabled = false;
 let autoFeedEnabled = false;
+let gameSession: WindowSession | undefined;
+let ownershipRevision = 0;
+let shuttingDown = false;
+
+function canEditGame(): boolean {
+    return !shuttingDown && !saveManager.readOnly && (gameSession?.isOwner ?? false);
+}
+
+function registerGameCommand(command: string, handler: () => void | Promise<void>): vscode.Disposable {
+    return vscode.commands.registerCommand(command, () => {
+        if (shuttingDown) { return; }
+        if (!canEditGame()) {
+            gameSession?.setFocused(true);
+            if (!canEditGame()) {
+                void vscode.window.showInformationMessage('Pokemon Pets is switching to this window. Please try again in a moment.');
+                return;
+            }
+        }
+        return handler();
+    });
+}
 
 function syncAutoFeedState(): void {
     autoFeedEnabled = saveManager?.save?.autoFeed ?? false;
@@ -200,7 +223,7 @@ function applyReward(reward: RewardEvent): void {
     }
 
     if (reward.candyPetIndex >= 0 && reward.candyPetIndex < saveManager.save.pets.length) {
-        // A push candy is a real candy — count it like a fed one
+        // A push candy is a real candy - count it like a fed one
         telemetry.trackCandyFed();
         addProgress('candyFed');
         applyCandyToPet(reward.candyPetIndex, false);
@@ -212,6 +235,7 @@ function applyReward(reward: RewardEvent): void {
 
 /** Grants the git-commit reward and shows a toast. */
 function handleGitCommitDetected(): void {
+    if (!canEditGame()) { return; }
     const cfg = getRewardsConfig();
     const reward = rewardsTracker.onGitCommit(saveManager.save.pets.length, cfg);
     if (!reward) { return; }
@@ -222,6 +246,7 @@ function handleGitCommitDetected(): void {
 
 /** Grants the git-push reward and shows a toast naming the candy recipient. */
 function handleGitPushDetected(): void {
+    if (!canEditGame()) { return; }
     const cfg = getRewardsConfig();
     const reward = rewardsTracker.onGitPush(saveManager.save.pets.length, cfg);
     if (!reward) { return; }
@@ -231,7 +256,7 @@ function handleGitPushDetected(): void {
         : undefined;
     applyReward(reward);
     bumpProgress('pushes');
-    const candyPart = candyPetName ? ` — ${candyPetName} got a candy!` : '!';
+    const candyPart = candyPetName ? ` - ${candyPetName} got a candy!` : '!';
     vscode.window.showInformationMessage(
         `🎉 Git push! Your Pokémon earned ${cfg.pushGold}g${candyPart}`,
     );
@@ -248,6 +273,7 @@ async function watchGitActivity(context: vscode.ExtensionContext): Promise<void>
     const gitExtension = vscode.extensions.getExtension('vscode.git');
     if (!gitExtension) { return; }
     const exports = gitExtension.isActive ? gitExtension.exports : await gitExtension.activate();
+    if (shuttingDown) { return; }
     const git = exports?.getAPI?.(1);
     if (!git) { return; }
 
@@ -279,12 +305,13 @@ async function watchGitActivity(context: vscode.ExtensionContext): Promise<void>
 // ── Game Initialization ─────────────────────────────────────────────────
 
 function initGame(): void {
+    webview.postMessage({ type: 'session_state', readOnly: !canEditGame() });
     webview.postMessage({ type: 'background', value: config.get('background') });
     webview.postMessage({ type: 'scale', value: config.get('scale') });
     webview.postMessage({ type: 'menu_scale', value: config.get('menuScale') });
     webview.postMessage({ type: 'filter', value: config.get('filter') });
     webview.postMessage({ type: 'wild_pokemons', value: config.get('wild') });
-    // The extension owns the item catalog — the webview merges prices/names so
+    // The extension owns the item catalog - the webview merges prices/names so
     // both sides can never disagree about what an item costs.
     webview.postMessage({
         type: 'catalog',
@@ -299,7 +326,7 @@ function initGame(): void {
         sendDayNightTint();
     }
 
-    for (const pet of saveManager.save.pets.slice(0, saveManager.maxPokemon)) {
+    for (const pet of saveManager.save.pets) {
         loadPet(pet);
     }
 
@@ -412,7 +439,7 @@ function harvestPlant(harvestIndex: number): boolean {
     saveManager.updateInventory(plantType.producesId, prevCount + fruits);
     const produceName = ConsumablesMap.get(plantType.producesId)?.name ?? plantType.producesId;
 
-    // Consume damp mulch BEFORE any removal — clearing it afterwards would
+    // Consume damp mulch BEFORE any removal - clearing it afterwards would
     // target whatever plant shifted into this index.
     if (plant.mulch === 'damp_mulch') {
         plant.mulch = undefined;
@@ -557,7 +584,7 @@ function autoFeedPets(): void {
 
 /** Builds an array of { hp, stamina, maxHp, maxStamina } for each pet. */
 function buildPetStats(): { hp: number; stamina: number; maxHp: number; maxStamina: number }[] {
-    return saveManager.save.pets.slice(0, saveManager.maxPokemon).map(p => ({
+    return saveManager.save.pets.map(p => ({
         hp: p.hp ?? getMaxHp(p),
         stamina: p.stamina ?? getMaxStamina(p),
         maxHp: getMaxHp(p),
@@ -567,7 +594,7 @@ function buildPetStats(): { hp: number; stamina: number; maxHp: number; maxStami
 
 /** Sends fresh pokédex data to the webview. */
 function refreshPokedex(): void {
-    webview.postMessage({ type: 'pokedex', value: saveManager.save.pets.slice(0, saveManager.maxPokemon).map(p => ({
+    webview.postMessage({ type: 'pokedex', value: saveManager.save.pets.map(p => ({
         name: p.name, specie: p.specie, sprite: p.sprite, spriteSize: p.spriteSize,
         candyFed: p.candyFed ?? 0, friendship: p.friendship ?? 0,
         hp: p.hp ?? getMaxHp(p), stamina: p.stamina ?? getMaxStamina(p),
@@ -593,30 +620,44 @@ function checkAndHandleHeldItemEvolution(petIndex: number): void {
 
 let extContext: vscode.ExtensionContext | undefined;
 let lastBackupJson: string | undefined;
+let backupPromise: Promise<void> = Promise.resolve();
 
 /**
  * Mirrors the save into globalState (synced across machines via Settings
  * Sync) so pets follow the user to new installs. Skips when unchanged,
  * disabled, or oversized.
  */
-function syncSaveBackup(): void {
+function syncSaveBackup(): Promise<void> {
+    // Serialize updates so shutdown waits for older requests as well, and an
+    // earlier asynchronous backup cannot complete after the final snapshot.
+    backupPromise = backupPromise.then(writeSyncedBackup).catch(err => {
+        log('Failed to prepare Settings Sync backup:', err);
+    });
+    return backupPromise;
+}
+
+async function writeSyncedBackup(): Promise<void> {
     if (!extContext) { return; }
     if (!config.get<boolean>('syncSaveBackup', true)) { return; }
-    const json = JSON.stringify(saveManager.save);
-    if (json === lastBackupJson) { return; }
-    if (json.length > SAVE_BACKUP_MAX_BYTES) {
-        log(`Skipping Settings Sync backup — save too large (${json.length} bytes)`);
+    if (!saveManager.flushSave()) { return; }
+    const json = saveManager.getBackupJson();
+    if (!json || json === lastBackupJson) { return; }
+    const bytes = Buffer.byteLength(json, 'utf8');
+    if (bytes > SAVE_BACKUP_MAX_BYTES) {
+        log(`Skipping Settings Sync backup - save too large (${bytes} bytes)`);
         return;
     }
-    lastBackupJson = json;
-    extContext.globalState.update(SAVE_BACKUP_KEY, json).then(undefined, (err: unknown) => {
+    try {
+        await extContext.globalState.update(SAVE_BACKUP_KEY, json);
+        lastBackupJson = json;
+    } catch (err) {
         log('Failed to write Settings Sync backup:', err);
-    });
+    }
 }
 
 // ── Achievements & badges ───────────────────────────────────────────────
 
-/** Bumps a lifetime progress counter (no achievement check — see bumpProgress). */
+/** Bumps a lifetime progress counter (no achievement check - see bumpProgress). */
 function addProgress(counter: string, amount = 1): void {
     if (amount <= 0) { return; }
     const counters = saveManager.save.progress.counters;
@@ -664,7 +705,7 @@ function grantBadgeReward(reward: BadgeReward): void {
  */
 function evaluateAchievements(): void {
     updateHighWaterMarks(saveManager.save);
-    // High-water marks / formsOwned back-fill are lifetime records — persist
+    // High-water marks / formsOwned back-fill are lifetime records - persist
     // them even when nothing unlocks
     saveManager.scheduleSave();
 
@@ -687,7 +728,7 @@ function evaluateAchievements(): void {
         for (const def of newly) {
             const rewardText = describeReward(def.reward);
             vscode.window.showInformationMessage(
-                `🏅 Badge earned: ${def.name} — ${def.title}!${rewardText ? ` ${rewardText}` : ''}`,
+                `🏅 Badge earned: ${def.name} - ${def.title}!${rewardText ? ` ${rewardText}` : ''}`,
             );
         }
     } else {
@@ -768,7 +809,7 @@ function handleClaimCalendarDay(message: any): void {
     const today = new Date().getDate();
     if (!isValidIndex(message.day)) { return; }
     if (message.day !== today) {
-        // Stale view (e.g. left open across midnight) — re-sync it
+        // Stale view (e.g. left open across midnight) - re-sync it
         webview.postMessage({ type: 'show_message', text: "Only today's reward can be claimed!" });
         postBadgesData();
         return;
@@ -802,6 +843,7 @@ function ensureUnifiedTick(): void {
     if (unifiedTickInterval !== undefined) { return; }
     unifiedTickCounter = 0;
     unifiedTickInterval = setInterval(() => {
+        if (!canEditGame()) { return; }
         unifiedTickCounter++;
 
         // Day/night update (every tick = 60s)
@@ -855,7 +897,7 @@ function handleSpawnWildPokemon(): void {
     if (specie) {
         webview.postMessage({ type: 'spawn_wild_pokemon', specie });
     } else {
-        // No eligible species right now — tell webview to retry later
+        // No eligible species right now - tell webview to retry later
         webview.postMessage({ type: 'retry_wild_spawn' });
     }
 }
@@ -883,7 +925,7 @@ function handleBallCaught(message: any): void {
 
 let lastPlayRewardMs = 0;
 
-/** Two pets met up and played — both gain a little friendship (rate-limited). */
+/** Two pets met up and played - both gain a little friendship (rate-limited). */
 function handlePetsPlayed(message: any): void {
     const indexA = message.indexA;
     const indexB = message.indexB;
@@ -964,7 +1006,7 @@ function handleUseStone(consumable: Consumable, petIndex: unknown, currentCount:
         addProgress('stoneEvolutions');
         announceEvolution(petIndex, result.newForm.name, true);
     } else if (result.equipped) {
-        // Item equipped as held item — consume from inventory
+        // Item equipped as held item - consume from inventory
         saveManager.updateInventory(consumable.id, currentCount - 1);
         webview.postMessage({ type: 'inventory', value: saveManager.save.inventory });
         refreshPokedex();
@@ -972,7 +1014,7 @@ function handleUseStone(consumable: Consumable, petIndex: unknown, currentCount:
             `${pet.name} is now holding ${consumable.name}.`,
         );
     } else {
-        // Stone had no effect — not consumed
+        // Stone had no effect - not consumed
         webview.postMessage({ type: 'consumable_failed' });
     }
 }
@@ -1099,7 +1141,7 @@ function handleAddPlant(message: any): void {
         webview.postMessage({ type: 'show_message', text: 'Too many plants!' });
         return;
     }
-    // Seeds are paid on placement — deduct here (single atomic operation).
+    // Seeds are paid on placement - deduct here (single atomic operation).
     // Only count gold that actually existed (updateMoney clamps at 0).
     const spent = Math.min(plantType.price, saveManager.save.money);
     saveManager.updateMoney(saveManager.save.money - plantType.price);
@@ -1167,6 +1209,7 @@ function handleApplyMulch(message: any): void {
 }
 
 async function handleRenameSpecificPet(message: any): Promise<void> {
+    const revision = ownershipRevision;
     if (!isValidIndex(message.index)) { return; }
     const petIdx = message.index;
     const pet = saveManager.save.pets[petIdx];
@@ -1177,7 +1220,7 @@ async function handleRenameSpecificPet(message: any): Promise<void> {
         value: pet.name,
         validateInput: (v) => v.trim().length === 0 ? 'Name cannot be empty' : undefined,
     });
-    if (!newName) { return; }
+    if (!newName || !canEditGame() || revision !== ownershipRevision || saveManager.save.pets[petIdx] !== pet) { return; }
     const trimmed = newName.trim().slice(0, 20);
     pet.name = trimmed;
     saveManager.scheduleSave();
@@ -1231,7 +1274,9 @@ const messageHandlers: Record<string, (message: any) => void | Promise<void>> = 
 };
 
 async function handleWebviewMessage(message: any): Promise<void> {
+    if (shuttingDown) { return; }
     if (typeof message?.type !== 'string') { return; }
+    if (!canEditGame() && message.type.toLowerCase() !== 'init') { return; }
     const handler = messageHandlers[message.type.toLowerCase()];
     if (!handler) { return; }
     try {
@@ -1244,6 +1289,7 @@ async function handleWebviewMessage(message: any): Promise<void> {
 // ── Commands ────────────────────────────────────────────────────────────
 
 async function addPetCommand(): Promise<void> {
+    const revision = ownershipRevision;
     if (saveManager.save.pets.length >= saveManager.maxPokemon) {
         vscode.window.showWarningMessage(
             `You can only summon up to ${saveManager.maxPokemon} Pokémon at once. Remove one first.`,
@@ -1318,6 +1364,7 @@ async function addPetCommand(): Promise<void> {
     // Initialize friendship to random neutral value (50–99)
     pet.friendship = randomStartingFriendship();
 
+    if (!canEditGame() || revision !== ownershipRevision) { return; }
     const added = saveManager.addPet(pet);
     if (!added) {
         vscode.window.showWarningMessage(
@@ -1334,6 +1381,8 @@ async function addPetCommand(): Promise<void> {
 }
 
 async function removePetCommand(): Promise<void> {
+    const revision = ownershipRevision;
+    const pets = [...saveManager.save.pets];
     const items: PetItem[] = saveManager.save.pets.map((pet, i) =>
         new PetItem(i, pet.name, `${pet.color} ${pet.form ?? pet.specie}`),
     );
@@ -1345,13 +1394,15 @@ async function removePetCommand(): Promise<void> {
     });
     if (selected === undefined) { return; }
 
+    if (!canEditGame() || revision !== ownershipRevision || saveManager.save.pets[selected.index] !== pets[selected.index]) { return; }
     saveManager.removePet(selected.index);
     webview.postMessage({ type: 'remove_pet', index: selected.index });
     vscode.window.showInformationMessage('Bye ' + selected.label + '!');
 }
 
 async function renamePetCommand(): Promise<void> {
-    const pets = saveManager.save.pets;
+    const revision = ownershipRevision;
+    const pets = [...saveManager.save.pets];
     if (pets.length === 0) {
         vscode.window.showInformationMessage('No Pokémon to rename.');
         return;
@@ -1368,16 +1419,19 @@ async function renamePetCommand(): Promise<void> {
     });
     if (selected === undefined) { return; }
 
+    const pet = pets[selected.index];
+    if (!pet || !canEditGame() || revision !== ownershipRevision || saveManager.save.pets[selected.index] !== pet) { return; }
+
     const newName = await vscode.window.showInputBox({
         title: 'New name',
         prompt: `Rename ${selected.label}`,
         value: selected.label,
         validateInput: (v) => v.trim().length === 0 ? 'Name cannot be empty' : undefined,
     });
-    if (!newName) { return; }
+    if (!newName || !canEditGame() || revision !== ownershipRevision || saveManager.save.pets[selected.index] !== pet) { return; }
 
     const trimmed = newName.trim().slice(0, 20);
-    pets[selected.index].name = trimmed;
+    pet.name = trimmed;
     saveManager.scheduleSave();
     webview.postMessage({ type: 'rename_pet', index: selected.index, name: trimmed });
     vscode.window.showInformationMessage(`Renamed to ${trimmed}!`);
@@ -1397,7 +1451,7 @@ async function exportSaveCommand(): Promise<void> {
 /** Sanitizes clipboard-imported save data into a fresh Save. Throws on invalid input. */
 function sanitizeImportedSave(clipText: string): Save {
     const imported = JSON.parse(clipText);
-    if (typeof imported !== 'object' || imported === null || Array.isArray(imported)) {
+    if (typeof imported !== 'object' || imported === null || Array.isArray(imported) || !Array.isArray(imported.pets)) {
         throw new Error('Invalid save format');
     }
     if (typeof imported.version === 'number' && imported.version > SAVE_VERSION) {
@@ -1412,8 +1466,7 @@ function sanitizeImportedSave(clipText: string): Save {
     if (Array.isArray(imported.pets)) {
         sanitized.pets = (imported.pets as unknown[])
             .map(sanitizeImportedPet)
-            .filter((p): p is Pet => p !== undefined)
-            .slice(0, saveManager.maxPokemon);
+            .filter((p): p is Pet => p !== undefined);
     }
     if (Array.isArray(imported.decoration)) {
         sanitized.decoration = imported.decoration
@@ -1537,7 +1590,7 @@ async function exportPokemonCommand(): Promise<void> {
     try {
         await vscode.env.clipboard.writeText(encodeGiftCode(pet));
         vscode.window.showInformationMessage(
-            `🎁 Gift code for ${pet.name} copied to clipboard — send it to a friend! (${pet.name} stays with you.)`,
+            `🎁 Gift code for ${pet.name} copied to clipboard - send it to a friend! (${pet.name} stays with you.)`,
         );
     } catch (err) {
         log('Failed to export gift code:', err);
@@ -1546,6 +1599,7 @@ async function exportPokemonCommand(): Promise<void> {
 }
 
 async function importPokemonCommand(): Promise<void> {
+    const revision = ownershipRevision;
     if (saveManager.save.pets.length >= saveManager.maxPokemon) {
         vscode.window.showWarningMessage(
             `You can only have up to ${saveManager.maxPokemon} Pokémon at once. Remove one first.`,
@@ -1561,6 +1615,7 @@ async function importPokemonCommand(): Promise<void> {
         return;
     }
 
+    if (!canEditGame() || revision !== ownershipRevision) { return; }
     const pet = decodeGiftCode(clipText);
     if (!pet) {
         vscode.window.showErrorMessage('The clipboard does not contain a valid Pokémon gift code.');
@@ -1588,6 +1643,7 @@ async function importPokemonCommand(): Promise<void> {
 }
 
 async function importSaveCommand(): Promise<void> {
+    const revision = ownershipRevision;
     const confirm = await vscode.window.showWarningMessage(
         'This will replace your current save with data from the clipboard. Continue?',
         { modal: true },
@@ -1603,24 +1659,25 @@ async function importSaveCommand(): Promise<void> {
         return;
     }
 
-    // Parse and sanitize first — the current save is only replaced when the
+    // Parse and sanitize first - the current save is only replaced when the
     // clipboard data is actually valid.
     let sanitized: Save;
     try {
         sanitized = sanitizeImportedSave(clipText);
     } catch (err) {
         log('Failed to import save:', err);
-        vscode.window.showErrorMessage('Failed to import save — invalid JSON or format.');
+        vscode.window.showErrorMessage('Failed to import save - invalid JSON or format.');
         return;
     }
 
-    saveManager.save = sanitized;
-    if (!saveManager.saveGame()) {
-        vscode.window.showErrorMessage('Save imported but could not be written to disk — check free space and permissions.');
+    if (!canEditGame() || revision !== ownershipRevision) { return; }
+    if (!saveManager.replaceSave(sanitized)) {
+        vscode.window.showErrorMessage('Import failed - your previous game is unchanged. Check the Pokemon Pets output for details.');
+        return;
     }
-    saveManager.loadGame();
     syncAutoFeedState();
 
+    ownershipRevision++;
     webview.postMessage({ type: 'reset' });
     initGame();
     // Re-check achievements against the imported counters and refresh the
@@ -1628,6 +1685,7 @@ async function importSaveCommand(): Promise<void> {
     ensureCalendarMonth();
     evaluateAchievements();
     postBadgesData();
+    void syncSaveBackup();
     vscode.window.showInformationMessage('Save imported successfully! 🎉');
 }
 
@@ -1655,6 +1713,7 @@ function toggleAutoFeedCommand(): void {
 // ── Configuration changes ───────────────────────────────────────────────
 
 function handleConfigurationChange(event: vscode.ConfigurationChangeEvent): void {
+    if (shuttingDown) { return; }
     if (!event.affectsConfiguration('pokemon-pets')) { return; }
     config = vscode.workspace.getConfiguration('pokemon-pets');
 
@@ -1687,20 +1746,14 @@ function handleConfigurationChange(event: vscode.ConfigurationChangeEvent): void
     }
     if (event.affectsConfiguration('pokemon-pets.maxPokemon')) {
         saveManager.maxPokemon = readMaxPokemon();
-        // Reconcile: if the cap dropped below the current pet count, trim the
-        // save and rebuild the webview so indices stay aligned on both sides.
-        if (saveManager.save.pets.length > saveManager.maxPokemon) {
-            saveManager.save.pets = saveManager.save.pets.slice(0, saveManager.maxPokemon);
-            saveManager.scheduleSave();
-            webview.postMessage({ type: 'reset' });
-            initGame();
-        }
+        // Existing pets stay in both the save and view; only additions are capped.
     }
 }
 
 // ── Activation / Deactivation ───────────────────────────────────────────
 
 export function activate(context: vscode.ExtensionContext): void {
+    shuttingDown = false;
     const output = vscode.window.createOutputChannel('Pokemon Pets');
     setLogSink(output);
     context.subscriptions.push(output, { dispose: () => setLogSink(undefined) });
@@ -1710,23 +1763,73 @@ export function activate(context: vscode.ExtensionContext): void {
     extContext = context;
     saveManager = new SaveManager(context.globalStorageUri.fsPath);
     saveManager.maxPokemon = readMaxPokemon();
+    saveManager.onSaveError = message => {
+        void vscode.window.showErrorMessage(`Pokemon Pets could not save your progress: ${message}`);
+    };
+    log(`Save location: ${saveManager.getSavePath()}`);
 
     // Settings Sync: sync the backup key across machines, and restore it on
     // a fresh install (never over an existing local save)
     context.globalState.setKeysForSync([SAVE_BACKUP_KEY]);
-    if (config.get<boolean>('syncSaveBackup', true) && !saveManager.hasSaveFile()) {
-        const backup = context.globalState.get<string>(SAVE_BACKUP_KEY);
-        if (typeof backup === 'string' && backup.length > 0 && saveManager.restoreBackup(backup)) {
-            log('Restored save from Settings Sync backup');
-        }
-    }
-
+    let sessionError: string | undefined;
+    gameSession = new WindowSession(context.globalStorageUri.fsPath, {
+        focused: () => vscode.window.state.focused,
+        acquired: () => {
+            saveManager.readOnly = false;
+            try { saveManager.loadGame(); }
+            catch (err) { saveManager.readOnly = true; throw err; }
+            ownershipRevision++;
+            syncAutoFeedState();
+            webview.postMessage({ type: 'reset' });
+            initGame();
+            startOwnerActivity();
+        },
+        releasing: () => {
+            if (!saveManager.flushSave()) { return false; }
+            ownershipRevision++;
+            saveManager.readOnly = true;
+            clearTimeout(streakToastTimer);
+            clearTimeout(dailyReminderTimer);
+            webview.postMessage({ type: 'session_state', readOnly: true });
+            return true;
+        },
+        following: () => {
+            if (!saveManager.hasDiskChanged()) { return; }
+            saveManager.loadGame();
+            syncAutoFeedState();
+            webview.postMessage({ type: 'reset' });
+            initGame();
+        },
+        error: err => {
+            const message = err instanceof Error ? err.message : String(err);
+            if (message !== sessionError) {
+                log('Window save coordination failed:', err);
+                sessionError = message;
+                void vscode.window.showErrorMessage(`Pokemon Pets could not synchronize this window: ${message}`);
+            }
+        },
+    });
     try {
-        saveManager.loadGame();
+        saveManager.readOnly = !gameSession.initialize(vscode.window.state.focused);
+        const backup = config.get<boolean>('syncSaveBackup', true)
+            ? context.globalState.get<string>(SAVE_BACKUP_KEY) : undefined;
+        saveManager.loadGame(typeof backup === 'string' ? backup : undefined);
     } catch (err) {
-        // Never let a broken save file kill activation — start from defaults
-        log('Failed to load game, starting with a fresh save:', err);
-        saveManager.save = new Save();
+        gameSession.dispose();
+        log('Save loading failed; game stopped to protect existing progress:', err);
+        void vscode.window.showErrorMessage(
+            `Pokemon Pets could not load your save. No new game was created. ${err instanceof Error ? err.message : String(err)}. Save: ${saveManager.getSavePath()}`,
+            'Open save',
+        ).then(action => {
+            if (action === 'Open save') {
+                void vscode.commands.executeCommand('vscode.open', vscode.Uri.file(saveManager.getSavePath()));
+            }
+        });
+        return;
+    }
+    if (saveManager.recoverySource) {
+        log(`Recovered save from ${saveManager.recoverySource}`);
+        void vscode.window.showInformationMessage(`Pokemon Pets recovered your save from ${saveManager.recoverySource}.`);
     }
     syncAutoFeedState();
 
@@ -1740,9 +1843,6 @@ export function activate(context: vscode.ExtensionContext): void {
     streakService = new StreakService(saveManager);
     rewardsTracker = new CodingRewardsTracker();
 
-    // Track session
-    telemetry.trackSession();
-
     // Initialize webview provider (before the streak toast so the deferred
     // money refresh has a provider to talk to)
     webview = new WebViewProvider(context);
@@ -1753,37 +1853,44 @@ export function activate(context: vscode.ExtensionContext): void {
         }
     });
 
-    // Claim daily streak reward
-    try {
-        const reward = streakService.claimDaily();
-        if (reward) {
-            saveManager.updateMoney(saveManager.save.money + reward.gold);
-            telemetry.trackGoldEarned(reward.gold);
-            addProgress('goldEarnedTotal', reward.gold);
-            streakToastTimer = setTimeout(() => {
-                streakToastTimer = undefined;
-                vscode.window.showInformationMessage(reward.message);
-                webview.postMessage({ type: 'money', value: saveManager.save.money });
-            }, 2000);
+    let sessionStarted = false;
+    function startOwnerActivity(): void {
+        if (!sessionStarted) { telemetry.trackSession(); }
+        // Claim daily streak reward
+        try {
+            const reward = streakService.claimDaily();
+            if (reward) {
+                saveManager.updateMoney(saveManager.save.money + reward.gold);
+                telemetry.trackGoldEarned(reward.gold);
+                addProgress('goldEarnedTotal', reward.gold);
+                streakToastTimer = setTimeout(() => {
+                    streakToastTimer = undefined;
+                    vscode.window.showInformationMessage(reward.message);
+                    webview.postMessage({ type: 'money', value: saveManager.save.money });
+                }, 2000);
+            }
+        } catch (err) {
+            log('Failed to claim daily streak:', err);
         }
-    } catch (err) {
-        log('Failed to claim daily streak:', err);
-    }
 
-    // Calendar month rollover + achievement catch-up (also unlocks badges
-    // retroactively for veterans whose counters were seeded from telemetry)
-    ensureCalendarMonth();
-    evaluateAchievements();
+        // Calendar month rollover + achievement catch-up (also unlocks badges
+        // retroactively for veterans whose counters were seeded from telemetry)
+        ensureCalendarMonth();
+        evaluateAchievements();
 
-    // Gentle daily-reward reminder when today's calendar day is unclaimed
-    if (!saveManager.save.calendar.claimedDays.includes(new Date().getDate())) {
-        dailyReminderTimer = setTimeout(() => {
-            dailyReminderTimer = undefined;
-            vscode.window.showInformationMessage(
-                '📅 Your daily reward is ready — open Badges from the Actions menu to claim it!',
-            );
-        }, 5000);
+        // Gentle daily-reward reminder when today's calendar day is unclaimed
+        if (!sessionStarted && !saveManager.save.calendar.claimedDays.includes(new Date().getDate())) {
+            dailyReminderTimer = setTimeout(() => {
+                dailyReminderTimer = undefined;
+                vscode.window.showInformationMessage(
+                    '📅 Your daily reward is ready - open Badges from the Actions menu to claim it!',
+                );
+            }, 5000);
+        }
+        sessionStarted = true;
     }
+    if (canEditGame()) { startOwnerActivity(); }
+    gameSession.start();
 
     context.subscriptions.push(
         webview,
@@ -1791,12 +1898,13 @@ export function activate(context: vscode.ExtensionContext): void {
 
         // Listen for configuration changes
         vscode.workspace.onDidChangeConfiguration(handleConfigurationChange),
+        vscode.window.onDidChangeWindowState(state => gameSession?.setFocused(state.focused)),
 
         // Register commands
-        vscode.commands.registerCommand('pokemon-pets.addPet', addPetCommand),
-        vscode.commands.registerCommand('pokemon-pets.removePet', removePetCommand),
-        vscode.commands.registerCommand('pokemon-pets.toggleAutoFeed', toggleAutoFeedCommand),
-        vscode.commands.registerCommand('pokemon-pets.toggleAutoFeedOff', toggleAutoFeedCommand),
+        registerGameCommand('pokemon-pets.addPet', addPetCommand),
+        registerGameCommand('pokemon-pets.removePet', removePetCommand),
+        registerGameCommand('pokemon-pets.toggleAutoFeed', toggleAutoFeedCommand),
+        registerGameCommand('pokemon-pets.toggleAutoFeedOff', toggleAutoFeedCommand),
         vscode.commands.registerCommand('pokemon-pets.actions', () => {
             webview.postMessage({ type: 'actions' });
         }),
@@ -1809,29 +1917,39 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('pokemon-pets.openSaveFile', () => {
             vscode.commands.executeCommand('vscode.open', vscode.Uri.file(saveManager.getSavePath()));
         }),
-        vscode.commands.registerCommand('pokemon-pets.reloadSaveFile', () => {
-            // Flush pending in-memory changes first so they aren't lost when
-            // re-reading from disk
-            saveManager.flushSave();
+        registerGameCommand('pokemon-pets.reloadSaveFile', () => {
+            // Discard pending in-memory writes - this command exists to pick
+            // up external edits, so the disk is the source of truth here
+            saveManager.cancelPendingSave();
+            try {
+                saveManager.loadGame();
+            } catch (err) {
+                log('Could not reload save:', err);
+                void vscode.window.showErrorMessage('Could not reload the save. Your current game is still displayed and disk writes are paused. Fix the save file and try Reload save file again.');
+                return;
+            }
+            ownershipRevision++;
             webview.postMessage({ type: 'reset' });
-            saveManager.loadGame();
             syncAutoFeedState();
             initGame();
             ensureCalendarMonth();
             evaluateAchievements();
             postBadgesData();
+            void syncSaveBackup();
         }),
         vscode.commands.registerCommand('pokemon-pets.exportSave', exportSaveCommand),
-        vscode.commands.registerCommand('pokemon-pets.importSave', importSaveCommand),
+        registerGameCommand('pokemon-pets.importSave', importSaveCommand),
         vscode.commands.registerCommand('pokemon-pets.exportPokemon', exportPokemonCommand),
-        vscode.commands.registerCommand('pokemon-pets.importPokemon', importPokemonCommand),
+        registerGameCommand('pokemon-pets.importPokemon', importPokemonCommand),
         vscode.commands.registerCommand('pokemon-pets.showStats', showStatsCommand),
-        vscode.commands.registerCommand('pokemon-pets.renamePet', renamePetCommand),
+        registerGameCommand('pokemon-pets.renamePet', renamePetCommand),
 
         // ── Coding activity rewards ─────────────────────────────────────
         vscode.workspace.onDidSaveTextDocument(doc => {
+            if (!canEditGame()) { return; }
             // Only reward real file saves (not settings, untitled buffers, etc.)
             if (doc.uri.scheme !== 'file') { return; }
+            if (doc.uri.fsPath.toLowerCase().startsWith(context.globalStorageUri.fsPath.toLowerCase() + path.sep)) { return; }
             const cfg = getRewardsConfig();
             const codingReward = rewardsTracker.onFileSave(
                 doc.uri.toString(), saveManager.save.pets.length, cfg,
@@ -1843,7 +1961,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
     );
 
-    // Watch for git commits & pushes (non-critical — logs and continues if unavailable)
+    // Watch for git commits & pushes (non-critical - logs and continues if unavailable)
     watchGitActivity(context).catch(err => log('Git activity watcher unavailable:', err));
 
     // Start day/night cycle if enabled
@@ -1855,7 +1973,12 @@ export function activate(context: vscode.ExtensionContext): void {
     ensureUnifiedTick();
 }
 
-export function deactivate(): void {
+export async function deactivate(): Promise<void> {
+    // No new changes or handoffs may occur after the final snapshot. Keep the
+    // session lock until the already queued Settings Sync requests complete.
+    shuttingDown = true;
+    ownershipRevision++;
+    gameSession?.stop();
     if (streakToastTimer !== undefined) {
         clearTimeout(streakToastTimer);
         streakToastTimer = undefined;
@@ -1866,8 +1989,11 @@ export function deactivate(): void {
     }
     stopUnifiedTick();
     try {
-        saveManager?.flushSave();
+        if (saveManager?.flushSave()) { await syncSaveBackup(); }
     } catch (err) {
         log('Failed to flush save on deactivate:', err);
+    } finally {
+        if (saveManager) { saveManager.readOnly = true; }
+        gameSession?.dispose();
     }
 }

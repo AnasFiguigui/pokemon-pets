@@ -203,7 +203,7 @@ describe('EvolutionService', () => {
 
             expect(result.evolved).toBe(false);
             expect(result.totalCandy).toBe(25);
-            expect(pet.form).toBe('Charmeleon'); // Still Charmeleon — not enough friendship!
+            expect(pet.form).toBe('Charmeleon'); // Still Charmeleon - not enough friendship!
         });
     });
 
@@ -510,7 +510,7 @@ describe('EvolutionService', () => {
             };
             sm.save.pets.push(pet);
 
-            // Feed candy — should NOT evolve to Espeon/Umbreon/etc.
+            // Feed candy - should NOT evolve to Espeon/Umbreon/etc.
             const result = evo.feedCandy(0);
             expect(result.evolved).toBe(false);
             expect(pet.form).toBe('Jolteon');

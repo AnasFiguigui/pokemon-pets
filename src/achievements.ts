@@ -4,10 +4,10 @@ import type { Save } from './models';
  * Achievements & badges.
  *
  * Every achievement is tied to one badge sprite in media/sprites/badges.png
- * (locked variant: badges_locked.png). The sheet is 128×112 px — 8 columns ×
+ * (locked variant: badges_locked.png). The sheet is 128×112 px - 8 columns ×
  * 7 rows of 16×16 sprites; grid (4,4) and (5,4) are empty, leaving 54 badges.
  *
- * Progress is tracked in save.progress (ALWAYS on — unlike the opt-in
+ * Progress is tracked in save.progress (ALWAYS on - unlike the opt-in
  * telemetry): plain counters bumped by the extension on game events, plus a
  * few derived metrics computed on demand. Each achievement is just a
  * `metric >= target` check, which keeps definitions data-driven and lets the
@@ -45,10 +45,10 @@ export const EEVEELUTIONS: readonly string[] = [
 
 export { defaultProgress, defaultCalendar } from './models';
 
-// ── Achievement definitions (54 — one per badge, easy → long-term) ──────
+// ── Achievement definitions (54 - one per badge, easy → long-term) ──────
 
 export const Achievements: readonly AchievementDef[] = [
-    // Row 0 — Kanto: first steps
+    // Row 0 - Kanto: first steps
     { id: 'boulder', name: 'Boulder Badge', title: 'First Partner', description: 'Welcome your first Pokémon.', col: 0, row: 0, metric: 'petsSummoned', target: 1, reward: { gold: 100 } },
     { id: 'cascade', name: 'Cascade Badge', title: 'Sweet Tooth', description: 'Feed a Rare Candy.', col: 1, row: 0, metric: 'candyFed', target: 1, reward: { gold: 100 } },
     { id: 'thunder', name: 'Thunder Badge', title: 'Gotcha!', description: 'Catch a wild Pokémon.', col: 2, row: 0, metric: 'wildCaught', target: 1, reward: { gold: 100 } },
@@ -58,7 +58,7 @@ export const Achievements: readonly AchievementDef[] = [
     { id: 'volcano', name: 'Volcano Badge', title: 'Home Maker', description: 'Place your first decoration.', col: 6, row: 0, metric: 'decorPlaced', target: 1, reward: { gold: 100 } },
     { id: 'earth', name: 'Earth Badge', title: 'Metamorphosis', description: 'Evolve a Pokémon.', col: 7, row: 0, metric: 'evolutions', target: 1, reward: { gold: 150 } },
 
-    // Row 1 — Johto: getting into it
+    // Row 1 - Johto: getting into it
     { id: 'zephyr', name: 'Zephyr Badge', title: 'Warming Up', description: 'Reach a 3-day coding streak.', col: 0, row: 1, metric: 'longestStreak', target: 3, reward: { gold: 200 } },
     { id: 'hive', name: 'Hive Badge', title: 'Sower', description: 'Plant 5 seeds.', col: 1, row: 1, metric: 'plantsPlanted', target: 5, reward: { gold: 200 } },
     { id: 'plain', name: 'Plain Badge', title: 'Candy Shop', description: 'Feed 25 Rare Candies.', col: 2, row: 1, metric: 'candyFed', target: 25, reward: { gold: 200 } },
@@ -68,7 +68,7 @@ export const Achievements: readonly AchievementDef[] = [
     { id: 'glacier', name: 'Glacier Badge', title: 'Berry Picker', description: 'Harvest 25 berries.', col: 6, row: 1, metric: 'berriesHarvested', target: 25, reward: { gold: 200 } },
     { id: 'rising', name: 'Rising Badge', title: 'Full House', description: 'Have 6 Pokémon at the same time.', col: 7, row: 1, metric: 'teamSizeHighWater', target: 6, reward: { gold: 300 } },
 
-    // Row 2 — Hoenn: regulars
+    // Row 2 - Hoenn: regulars
     { id: 'stone', name: 'Stone Badge', title: 'Gardener', description: 'Apply mulch 5 times.', col: 0, row: 2, metric: 'mulchApplied', target: 5, reward: { gold: 300 } },
     { id: 'knuckle', name: 'Knuckle Badge', title: 'Best Friends', description: 'Watch 10 Pokémon playdates.', col: 1, row: 2, metric: 'playdates', target: 10, reward: { gold: 300 } },
     { id: 'dynamo', name: 'Dynamo Badge', title: 'Keyboard Warrior', description: 'Earn 100 file-save rewards.', col: 2, row: 2, metric: 'savesRewarded', target: 100, reward: { gold: 300 } },
@@ -78,7 +78,7 @@ export const Achievements: readonly AchievementDef[] = [
     { id: 'mind', name: 'Mind Badge', title: 'Collector', description: 'Own 10 different Pokémon forms.', col: 6, row: 2, metric: 'distinctFormsOwned', target: 10, reward: { gold: 400 } },
     { id: 'rain', name: 'Rain Badge', title: 'Regular Visitor', description: 'Claim 7 daily calendar rewards.', col: 7, row: 2, metric: 'calendarDaysClaimed', target: 7, reward: { gold: 300 } },
 
-    // Row 3 — Sinnoh: committed
+    // Row 3 - Sinnoh: committed
     { id: 'coal', name: 'Coal Badge', title: 'Decorator', description: 'Place 25 decorations.', col: 0, row: 3, metric: 'decorPlaced', target: 25, reward: { gold: 500 } },
     { id: 'forest', name: 'Forest Badge', title: 'Orchardist', description: 'Harvest 100 berries.', col: 1, row: 3, metric: 'berriesHarvested', target: 100, reward: { gold: 500 } },
     { id: 'cobble', name: 'Cobble Badge', title: 'One Week Wonder', description: 'Reach a 7-day coding streak.', col: 2, row: 3, metric: 'longestStreak', target: 7, reward: { gold: 500 } },
@@ -88,7 +88,7 @@ export const Achievements: readonly AchievementDef[] = [
     { id: 'icicle', name: 'Icicle Badge', title: 'Sugar Rush', description: 'Feed 100 Rare Candies.', col: 6, row: 3, metric: 'candyFed', target: 100, reward: { gold: 500 } },
     { id: 'beacon', name: 'Beacon Badge', title: 'Trusted Trainer', description: 'Reach 200 friendship with a Pokémon.', col: 7, row: 3, metric: 'maxFriendshipReached', target: 200, reward: { gold: 500 } },
 
-    // Row 4 — Orange League + B2W2: specialists
+    // Row 4 - Orange League + B2W2: specialists
     { id: 'coral-eye', name: 'Coral-Eye Badge', title: 'Committed', description: 'Earn 25 git commit rewards.', col: 0, row: 4, metric: 'commits', target: 25, reward: { gold: 750 } },
     { id: 'sea-ruby', name: 'Sea Ruby Badge', title: 'Release Manager', description: 'Earn 10 git push rewards.', col: 1, row: 4, metric: 'pushes', target: 10, reward: { gold: 750 } },
     { id: 'spike-shell', name: 'Spike Shell Badge', title: 'Safari Master', description: 'Catch 50 wild Pokémon.', col: 2, row: 4, metric: 'wildCaught', target: 50, reward: { gold: 750 } },
@@ -96,7 +96,7 @@ export const Achievements: readonly AchievementDef[] = [
     { id: 'toxic', name: 'Toxic Badge', title: 'Social Butterfly', description: 'Watch 50 Pokémon playdates.', col: 6, row: 4, metric: 'playdates', target: 50, reward: { gold: 750 } },
     { id: 'wave', name: 'Wave Badge', title: 'Perfect Month', description: 'Claim every calendar day in a month.', col: 7, row: 4, metric: 'calendarFullMonths', target: 1, reward: { gold: 1500 } },
 
-    // Row 5 — Unova: veterans
+    // Row 5 - Unova: veterans
     { id: 'trio', name: 'Trio Badge', title: 'Evolution Expert', description: 'Evolve Pokémon 15 times.', col: 0, row: 5, metric: 'evolutions', target: 15, reward: { gold: 1000 } },
     { id: 'basic', name: 'Basic Badge', title: 'Halfway There', description: 'Raise a Pokémon to level 50.', col: 1, row: 5, metric: 'maxLevelReached', target: 50, reward: { gold: 1000 } },
     { id: 'insect', name: 'Insect Badge', title: 'Farm Tycoon', description: 'Plant 50 seeds.', col: 2, row: 5, metric: 'plantsPlanted', target: 50, reward: { gold: 1000 } },
@@ -106,7 +106,7 @@ export const Achievements: readonly AchievementDef[] = [
     { id: 'freeze', name: 'Freeze Badge', title: 'Code Machine', description: 'Earn 500 file-save rewards.', col: 6, row: 5, metric: 'savesRewarded', target: 500, reward: { gold: 1000 } },
     { id: 'legend', name: 'Legend Badge', title: 'Perfect Bond', description: 'Reach 255 friendship with a Pokémon.', col: 7, row: 5, metric: 'maxFriendshipReached', target: 255, reward: { gold: 1500 } },
 
-    // Row 6 — Kalos: long-term goals
+    // Row 6 - Kalos: long-term goals
     { id: 'bug', name: 'Bug Badge', title: 'Master Tracker', description: 'Catch 100 wild Pokémon.', col: 0, row: 6, metric: 'wildCaught', target: 100, reward: { gold: 2000 } },
     { id: 'cliff', name: 'Cliff Badge', title: 'Archivist', description: 'Own 30 different Pokémon forms.', col: 1, row: 6, metric: 'distinctFormsOwned', target: 30, reward: { gold: 2000 } },
     { id: 'rumble', name: 'Rumble Badge', title: 'Eevee Fanatic', description: 'Own all 8 Eevee evolutions.', col: 2, row: 6, metric: 'eeveeFormsOwned', target: 8, reward: { gold: 3000 } },
@@ -122,7 +122,7 @@ export const Achievements: readonly AchievementDef[] = [
 /**
  * Reward template shared by every month, indexed by day-of-month (1-based →
  * entry 0 is day 1). Months shorter than 31 days simply don't use the tail.
- * Tweak the values freely — the UI and claiming logic read from here.
+ * Tweak the values freely - the UI and claiming logic read from here.
  */
 export const CALENDAR_REWARDS: readonly BadgeReward[] = [
     /* 1  */ { gold: 50 },

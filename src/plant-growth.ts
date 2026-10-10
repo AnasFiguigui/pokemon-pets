@@ -9,7 +9,7 @@ export const GROWTH_MULCH_MULTIPLIER = 0.75;
  * actually started, based on elapsed time since `phaseStartTime`.
  *
  * Returning the exact phase-boundary timestamp (instead of "now") means
- * leftover growth time between ticks is never discarded — without it, up to
+ * leftover growth time between ticks is never discarded - without it, up to
  * one tick interval was lost per phase transition, and hours could be lost
  * after a long shutdown.
  */

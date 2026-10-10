@@ -16,7 +16,7 @@ const MAX_FRIENDSHIP = 255;
 /** Max raw HP/stamina accepted from imported data. */
 const MAX_IMPORTED_STAT = 250;
 
-/** Stone consumable ids — the only items allowed in an imported held slot. */
+/** Stone consumable ids - the only items allowed in an imported held slot. */
 const STONE_IDS: ReadonlySet<string> = new Set(
     Consumables.filter(c => c.category === 'stone').map(c => c.id),
 );
@@ -40,7 +40,7 @@ export function sanitizeImportedPet(p: unknown): Pet | undefined {
         candyFed: typeof raw.candyFed === 'number' && Number.isFinite(raw.candyFed)
             ? Math.min(Math.max(0, Math.floor(raw.candyFed)), MAX_CANDY_FED)
             : 0,
-        // Friendship may hold half-points from ball catches — clamp without flooring
+        // Friendship may hold half-points from ball catches - clamp without flooring
         friendship: typeof raw.friendship === 'number' && Number.isFinite(raw.friendship)
             ? Math.min(MAX_FRIENDSHIP, Math.max(0, raw.friendship))
             : undefined,

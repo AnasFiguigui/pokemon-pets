@@ -47,7 +47,7 @@ export type PlantInstance = {
     phase: number;
     /** ISO timestamp when the current phase started. */
     phaseStartTime: string;
-    /** Applied mulch modifier (undefined = none). 'stable_mulch' is legacy — removed from the shop but kept so old saves stay valid. */
+    /** Applied mulch modifier (undefined = none). 'stable_mulch' is legacy - removed from the shop but kept so old saves stay valid. */
     mulch?: 'growth_mulch' | 'damp_mulch' | 'stable_mulch' | 'gooey_mulch';
     /** ISO timestamp when mulch was applied (used for growth_mulch 1h expiry). */
     mulchAppliedAt?: string;

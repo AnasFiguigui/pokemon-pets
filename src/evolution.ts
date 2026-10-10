@@ -97,13 +97,13 @@ export class EvolutionService {
 
         const candyFed = pet.candyFed ?? 0;
 
-        // Scan forms in the same order as feedCandy — skip requiredItem forms
+        // Scan forms in the same order as feedCandy - skip requiredItem forms
         for (const { form } of this.forwardForms(species, currentIdx)) {
             if (form.requiredItem) { continue; }
             return { nextForm: form, candyNeeded: Math.max(0, form.candyCost - candyFed) };
         }
 
-        // All remaining forms require items — show the first valid one
+        // All remaining forms require items - show the first valid one
         for (const { form } of this.forwardForms(species, currentIdx)) {
             return { nextForm: form, candyNeeded: Math.max(0, form.candyCost - candyFed) };
         }
@@ -245,7 +245,7 @@ export class EvolutionService {
     /**
      * Checks whether a pet's held item now triggers evolution (e.g. after
      * friendship changed from feeding, ball catch, etc.).
-     * Returns an evolution result — callers should handle the same way as feedCandy.
+     * Returns an evolution result - callers should handle the same way as feedCandy.
      */
     public checkHeldItemEvolution(petIndex: number): EvolutionResult {
         const pet = this.saveManager.save.pets[petIndex];

@@ -133,7 +133,7 @@ body[cursor="none"] {
 }
 
 #messages {
-    /* Layout — a column so simultaneous toasts stack instead of overlapping */
+    /* Layout - a column so simultaneous toasts stack instead of overlapping */
     position: absolute;
     top: 10px;
     right: 10px;
@@ -826,7 +826,7 @@ body[cursor="none"] {
        width), wrapping to fewer columns in narrow sidebars so no badge
        ever disappears off the right edge.
        flex-shrink: 0 keeps the grid full-height when the detail dock is
-       open — the content area scrolls instead of squashing the rows. */
+       open - the content area scrolls instead of squashing the rows. */
     display: grid;
     grid-template-columns: repeat(auto-fill, 32px);
     gap: 4px 0;
@@ -854,8 +854,8 @@ body[cursor="none"] {
 }
 
 .badgeCell[selected] {
-    /* box-shadow so the highlight never changes layout */
-    box-shadow: 0 0 0 2px #88744ece;
+    /* inset so the ring never bleeds onto adjacent cells (0 column gap) */
+    box-shadow: inset 0 0 0 2px #88744ece;
     background-color: #ffffff18;
 }
 
@@ -934,6 +934,7 @@ body[cursor="none"] {
     text-align: center;
     font-size: 14px;
     padding-bottom: 4px;
+    flex-shrink: 0;
 }
 
 .calendarHint {
@@ -941,12 +942,15 @@ body[cursor="none"] {
     font-size: 11px;
     color: #585858;
     padding-bottom: 4px;
+    flex-shrink: 0;
 }
 
 .calendarGrid {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 3px;
+    /* Never squash the cells in short panels - scroll instead */
+    flex-shrink: 0;
 }
 
 .calendarCell {
@@ -977,7 +981,7 @@ body[cursor="none"] {
 .calendarReward {
     font-size: 8px;
     line-height: 1;
-    color: #6b5b2a; /* dark gold — readable on the parchment menu background */
+    color: #6b5b2a; /* dark gold - readable on the parchment menu background */
     white-space: nowrap;
 }
 
@@ -989,14 +993,15 @@ body[cursor="none"] {
 .calendarCell[claimed]::after {
     content: '✓';
     position: absolute;
-    right: 1px;
-    bottom: 0;
+    top: 0;
+    right: 2px;
     font-size: 9px;
     color: #9fdc9f;
 }
 
 .calendarCell[missed] {
-    opacity: 0.35;
+    /* Dim but keep the reward line legible */
+    opacity: 0.55;
 }
 
 .calendarCell[today] {
@@ -1203,4 +1208,17 @@ body[cursor="none"] {
 .pokedexFeedBtn:disabled {
     opacity: 0.4;
     cursor: default;
+}
+#sessionNotice:not([hidden]) {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    text-align: center;
+    color: var(--vscode-foreground);
+    background: var(--vscode-editor-background);
+    opacity: 0.85;
 }

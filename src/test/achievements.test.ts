@@ -129,7 +129,7 @@ describe('metrics & unlocking', () => {
         expect(save.progress.counters.maxFriendshipReached).toBe(180);
         expect(save.progress.counters.teamSizeHighWater).toBe(1);
 
-        save.pets = []; // pet leaves — milestones stay
+        save.pets = []; // pet leaves - milestones stay
         updateHighWaterMarks(save);
         expect(save.progress.counters.maxLevelReached).toBe(40);
         expect(save.progress.counters.maxFriendshipReached).toBe(180);

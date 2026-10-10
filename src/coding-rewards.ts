@@ -60,7 +60,7 @@ export class CodingRewardsTracker {
     /**
      * Prunes expired cooldown entries once the map grows past 200 files, and
      * hard-caps the map by evicting the oldest entries (Map preserves
-     * insertion order) — long cooldowns can otherwise keep every entry alive.
+     * insertion order) - long cooldowns can otherwise keep every entry alive.
      */
     private pruneCooldowns(now: number, cooldownMs: number): void {
         if (this.cooldowns.size <= 200) { return; }

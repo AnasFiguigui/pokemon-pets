@@ -36,7 +36,7 @@ describe('computePlantPhase', () => {
         // 1.5h elapsed: phase 0 needs 1h → advance to phase 1 with 0.5h already consumed
         const result = computePlantPhase(plantAt(0, start), plantType, start + 1.5 * HOUR_MS);
         expect(result.phase).toBe(1);
-        // Phase 1 started at the 1h boundary, NOT at "now" — the extra 0.5h counts
+        // Phase 1 started at the 1h boundary, NOT at "now" - the extra 0.5h counts
         expect(new Date(result.phaseStartTime).getTime()).toBe(start + 1 * HOUR_MS);
     });
 

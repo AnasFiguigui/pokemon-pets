@@ -141,12 +141,12 @@
                 "pokemon-pets.telemetry": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Enable local telemetry to track your personal stats (Pokémon added, candy fed, gold earned, etc.). All data stays in your save file — nothing is sent externally."
+                    "description": "Enable local telemetry to track your personal stats (Pokémon added, candy fed, gold earned, etc.). All data stays in your save file - nothing is sent externally."
                 },
                 "pokemon-pets.rewards.enabled": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Enable coding activity rewards — earn gold and friendship for your Pokémon as you code."
+                    "description": "Enable coding activity rewards - earn gold and friendship for your Pokémon as you code."
                 },
                 "pokemon-pets.rewards.saveGold": {
                     "type": "number",
@@ -167,7 +167,7 @@
                     "default": 120,
                     "minimum": 0,
                     "maximum": 3600,
-                    "description": "Per-file cooldown in seconds — repeated saves of the same file within this window are ignored."
+                    "description": "Per-file cooldown in seconds - repeated saves of the same file within this window are ignored."
                 },
                 "pokemon-pets.rewards.commitGold": {
                     "type": "number",

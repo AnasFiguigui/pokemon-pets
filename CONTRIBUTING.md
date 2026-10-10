@@ -77,7 +77,7 @@ out/                  Compiled output (auto-generated)
 ## Code Style
 
 - TypeScript strict mode enabled.
-- ESLint rules are enforced — run `npm run lint`.
+- ESLint rules are enforced - run `npm run lint`.
 - Use `===` over `==`.
 
 ## Reporting Issues

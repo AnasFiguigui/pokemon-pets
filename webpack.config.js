@@ -50,7 +50,7 @@ const config = {
         ],
     },
 
-    // Note: no obfuscation — the source is public (MIT) and obfuscated
+    // Note: no obfuscation - the source is public (MIT) and obfuscated
     // bundles are slower, larger, and a known trigger for marketplace
     // malware scanning. Terser minification is sufficient.
 };

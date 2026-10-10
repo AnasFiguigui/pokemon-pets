@@ -333,7 +333,7 @@ class DecorMode {
                 this.#helpText.innerText = 'Click to sell';
                 break;
         }
-        //Finalize any in-progress drag — otherwise an item dragged during a
+        //Finalize any in-progress drag - otherwise an item dragged during a
         //mode switch stays glued to the cursor when switching back to Move
         for (const decoration of Game.decoration) {
             if (decoration.moving) { decoration.stopDragging(); }
@@ -389,7 +389,7 @@ class DecorMode {
             Game.setAction(Action.DECOR);
         } else {
             //Cancel unplaced purchases (closing must never charge the player)
-            //and finalize regular drags. Iterate a copy — cancelling splices.
+            //and finalize regular drags. Iterate a copy - cancelling splices.
             for (const decoration of [...Game.decoration]) {
                 if (decoration.isPendingPurchase) {
                     decoration.cancelPendingPurchase();

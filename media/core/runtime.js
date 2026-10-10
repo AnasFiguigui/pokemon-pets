@@ -74,7 +74,7 @@ class Animation {
 
 }
 
-//Shared sprite-sheet image cache — many objects reuse the same sheet
+//Shared sprite-sheet image cache - many objects reuse the same sheet
 //(e.g. dozens of ground tiles all point at decoration.png), so keep one
 //Image per file instead of one per object.
 const SpriteImageCache = new Map();
@@ -156,7 +156,7 @@ class GameObject {
         if (typeof config.active === 'boolean') { this.#active = config.active; }
         if (typeof config.name === 'string') { this.#name = config.name; }
 
-        //Position & size (cloned — presets share Vec2 instances, and mutating
+        //Position & size (cloned - presets share Vec2 instances, and mutating
         //an aliased vector would write through to every object using the preset)
         if (typeof config.pos === 'object') { this.#pos = new Vec2(config.pos); }
         if (typeof config.size === 'object') { this.#size = new Vec2(config.size); }
@@ -444,7 +444,7 @@ class Game {
         this.#windowSize = new Vec2(window.innerWidth, window.innerHeight);
         this.#windowSizeScaled = this.windowSize.div(this.scale);
 
-        //Size the canvases to the SCALED size — all drawing happens in scaled
+        //Size the canvases to the SCALED size - all drawing happens in scaled
         //coordinates and CSS scales the result up, so a full-size backing
         //store would waste scale² memory and fill-rate per frame.
         this.canvas.width = Math.ceil(this.windowSizeScaled.x);
@@ -456,7 +456,7 @@ class Game {
         this.pets.forEach(pokemon => pokemon.moveTo(pokemon.pos));
         this.wildPokemons.forEach(wildPokemon => wildPokemon.moveTo(wildPokemon.pos));
 
-        //Lamp light masks are positioned in window coordinates — rebuild them
+        //Lamp light masks are positioned in window coordinates - rebuild them
         this.lampMaskDirty = true;
         this.#drawDirty = true;
     };
@@ -484,7 +484,7 @@ class Game {
         //Next frame
         this.#frames++;
 
-        //Update objects (iterate a copy — updates can remove objects, e.g. a
+        //Update objects (iterate a copy - updates can remove objects, e.g. a
         //wild Pokémon despawning at the end of its catch animation, and
         //splicing mid-iteration would skip the next object)
         for (const obj of [...this.objects]) {
@@ -682,7 +682,7 @@ class Game {
         //Perform updates
         for (let update = 0; update < updates; update++) { this.update(); }
 
-        //Draw only when the simulation stepped — the world cannot have
+        //Draw only when the simulation stepped - the world cannot have
         //changed between steps, so redrawing at display refresh rate (e.g.
         //120 Hz) would just repaint identical frames
         if (updates > 0 || this.#drawDirty) {

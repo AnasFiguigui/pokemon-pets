@@ -64,7 +64,7 @@ class AI {
         // Base implementation - overridden in subclasses
     }
 
-    //Cleanup — stop any timers so removed characters can be garbage collected
+    //Cleanup - stop any timers so removed characters can be garbage collected
     dispose() {
         // Base implementation - overridden in subclasses
     }
@@ -106,7 +106,7 @@ class AI {
         this.moveTowards(this.character.randomPoint);
     }
 
-    //Single-step movement (moveBy mutates in place — no Vec2 per AI tick)
+    //Single-step movement (moveBy mutates in place - no Vec2 per AI tick)
     moveLeft() {
         this.character.animate('moveLeft');
         return this.character.moveBy(-1, 0);
@@ -383,7 +383,7 @@ class PetAI extends AI {
         this.#setRandomMood();
     }
 
-    //Cleanup — the heart mood timeout runs for 10 minutes and would keep a
+    //Cleanup - the heart mood timeout runs for 10 minutes and would keep a
     //removed pet (and its whole object graph) alive until it fired
     dispose() {
         this.#moodHideTimeout.stop();
@@ -451,7 +451,7 @@ class PetAI extends AI {
         this.#moodHideTimeout.wait(2000);
     }
 
-    //Two pets met up for a play session — celebrate. Both playmates are
+    //Two pets met up for a play session - celebrate. Both playmates are
     //given the SAME mood (picked once per session) so they visibly react
     //to each other; without one, fall back to hearts.
     playWithFriend(sharedMood) {

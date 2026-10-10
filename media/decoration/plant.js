@@ -225,7 +225,7 @@ class Plant extends GameObject {
         // Finalize pending purchase on first placement
         if (this.#pendingPurchase) {
             // The extension deducts the seed price when it accepts add_plant
-            // and echoes the authoritative balance — update the display optimistically
+            // and echoes the authoritative balance - update the display optimistically
             if (this.price > 0) {
                 Game.setMoney(Game.money - this.price);
                 Game.showMessage(`-${Util.formatNumber(this.price)}$`);
